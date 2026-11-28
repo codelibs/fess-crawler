@@ -1282,7 +1282,7 @@ public class Hc5HttpClient extends HcHttpClient {
             }
             responseData.setHttpStatusCode(httpStatusCode);
             for (final Header header : response.getHeaders()) {
-                responseData.addMetaData(header.getName(), header.getValue());
+                addHeaderMetaData(responseData, header.getName(), header.getValue());
             }
             responseData.setMimeType(contentType);
             final Header contentLengthHeader = response.getFirstHeader("Content-Length");

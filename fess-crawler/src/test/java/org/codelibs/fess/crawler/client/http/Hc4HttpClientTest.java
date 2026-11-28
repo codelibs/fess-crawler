@@ -17,8 +17,12 @@ package org.codelibs.fess.crawler.client.http;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Date;
@@ -1311,6 +1315,92 @@ public class Hc4HttpClientTest extends PlainTestCase {
         final Map<String, Object> params = new HashMap<>();
         params.put(HcHttpClient.ROBOTS_TXT_ENABLED_PROPERTY, false);
         return params;
+    }
+
+    // a repeated response header is combined into one value, as RFC 9110 section 5.3 allows, so that an earlier line is not lost
+    @Test
+    public void test_doGet_repeatedHeader_combinedInOrder() throws Exception {
+        try (ResponseData responseData = doGetWithHeaders("X-Robots-Tag: noindex", "X-Robots-Tag: max-snippet:10")) {
+            assertEquals("noindex, max-snippet:10", responseData.getMetaDataMap().get("X-Robots-Tag"));
+        }
+    }
+
+    @Test
+    public void test_doGet_repeatedHeaderInOtherCase_combinedUnderFirstName() throws Exception {
+        try (ResponseData responseData = doGetWithHeaders("X-Robots-Tag: noindex", "x-robots-tag: max-snippet:10")) {
+            assertEquals("noindex, max-snippet:10", responseData.getMetaDataMap().get("X-Robots-Tag"));
+            assertFalse(responseData.getMetaDataMap().containsKey("x-robots-tag"));
+        }
+    }
+
+    // a cookie may contain a comma, so Set-Cookie lines must not be joined (RFC 6265)
+    @Test
+    public void test_doGet_repeatedSetCookie_notCombined() throws Exception {
+        try (ResponseData responseData = doGetWithHeaders("Set-Cookie: a=1; Path=/", "Set-Cookie: b=2; Path=/")) {
+            assertEquals("b=2; Path=/", responseData.getMetaDataMap().get("Set-Cookie"));
+        }
+    }
+
+    @Test
+    public void test_doGet_singleHeader_unchanged() throws Exception {
+        try (ResponseData responseData = doGetWithHeaders("X-Robots-Tag: noindex")) {
+            assertEquals("noindex", responseData.getMetaDataMap().get("X-Robots-Tag"));
+        }
+    }
+
+    private ResponseData doGetWithHeaders(final String... headerLines) throws IOException {
+        try (RawHttpServer server = new RawHttpServer(headerLines)) {
+            return httpClient.doGet(server.url());
+        }
+    }
+
+    /**
+     * A server that answers every request with the given header lines written as they are. Unlike
+     * com.sun.net.httpserver, it does not normalize the case of the header names or merge them.
+     */
+    private static class RawHttpServer implements AutoCloseable {
+        private final ServerSocket serverSocket;
+
+        RawHttpServer(final String... headerLines) throws IOException {
+            serverSocket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+            final byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+            final StringBuilder buf = new StringBuilder("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=UTF-8\r\n");
+            for (final String line : headerLines) {
+                buf.append(line).append("\r\n");
+            }
+            buf.append("Content-Length: ").append(body.length).append("\r\nConnection: close\r\n\r\n");
+            final byte[] head = buf.toString().getBytes(StandardCharsets.ISO_8859_1);
+            final Thread thread = new Thread(() -> {
+                while (!serverSocket.isClosed()) {
+                    try (Socket socket = serverSocket.accept()) {
+                        // read the request up to the blank line that ends its headers
+                        final InputStream in = socket.getInputStream();
+                        int matched = 0;
+                        int b;
+                        while (matched < 4 && (b = in.read()) != -1) {
+                            matched = b == "\r\n\r\n".charAt(matched) ? matched + 1 : b == '\r' ? 1 : 0;
+                        }
+                        final OutputStream out = socket.getOutputStream();
+                        out.write(head);
+                        out.write(body);
+                        out.flush();
+                    } catch (final IOException e) {
+                        // the server socket is closed
+                    }
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        String url() {
+            return "http://127.0.0.1:" + serverSocket.getLocalPort() + "/";
+        }
+
+        @Override
+        public void close() throws IOException {
+            serverSocket.close();
+        }
     }
 
     /** Lightweight HTTP server used for max-content-length tests, mirroring ApiExtractorTest's helper. */

@@ -20,9 +20,11 @@ import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
 import java.util.Locale;
+import java.util.Map;
 
 import org.apache.commons.io.input.BoundedInputStream;
 import org.codelibs.fess.crawler.client.AbstractCrawlerClient;
+import org.codelibs.fess.crawler.entity.ResponseData;
 import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 
 /**
@@ -157,6 +159,37 @@ public abstract class HcHttpClient extends AbstractCrawlerClient {
      */
     protected HcHttpClient() {
         // Default constructor
+    }
+
+    /**
+     * Copies one response header field line into the metadata of a response.
+     * <p>
+     * A response may repeat a header, such as two {@code X-Robots-Tag} lines. Storing each line under its
+     * name would keep only the last one, so a line with a name that is already stored (compared
+     * case-insensitively) is appended to the stored value with a comma, in the order received, under the
+     * first name seen. This is the combination that RFC 9110 section 5.3 defines for repeated field lines.
+     * {@code Set-Cookie} is the exception (RFC 6265): a cookie may contain a comma, so its lines are not
+     * combined and are stored as before, each under its own name, a later line replacing an earlier one.
+     * </p>
+     *
+     * @param responseData the response whose metadata receives the header
+     * @param name the header name
+     * @param value the header value
+     */
+    protected static void addHeaderMetaData(final ResponseData responseData, final String name, final String value) {
+        if (name != null && !"Set-Cookie".equalsIgnoreCase(name)) {
+            for (final Map.Entry<String, Object> entry : responseData.getMetaDataMap().entrySet()) {
+                if (name.equalsIgnoreCase(entry.getKey())) {
+                    if (entry.getValue() == null) {
+                        entry.setValue(value);
+                    } else if (value != null) {
+                        entry.setValue(entry.getValue() + ", " + value);
+                    }
+                    return;
+                }
+            }
+        }
+        responseData.addMetaData(name, value);
     }
 
     /**

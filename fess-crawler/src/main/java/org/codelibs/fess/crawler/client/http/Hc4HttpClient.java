@@ -955,6 +955,7 @@ public class Hc4HttpClient extends HcHttpClient {
             responseData.setHttpStatusCode(httpStatusCode);
             for (final Header header : response.getAllHeaders()) {
                 responseData.addMetaData(header.getName(), header.getValue());
+                responseData.addHeader(header.getName(), header.getValue());
             }
             responseData.setMimeType(contentType);
             final Header contentLengthHeader = response.getFirstHeader("Content-Length");

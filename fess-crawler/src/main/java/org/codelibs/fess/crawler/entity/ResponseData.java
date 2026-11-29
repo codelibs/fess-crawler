@@ -22,9 +22,12 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -67,6 +70,8 @@ public class ResponseData implements Closeable {
     private int status = Constants.OK_STATUS;
 
     private final Map<String, Object> metaDataMap = new LinkedHashMap<>();
+
+    private final List<HeaderLine> headerLines = new ArrayList<>();
 
     private final Set<RequestData> childUrlSet = new LinkedHashSet<>();
 
@@ -408,6 +413,43 @@ public class ResponseData implements Closeable {
     }
 
     /**
+     * Adds one header field line of the response, such as an HTTP response header.
+     * <p>
+     * The metadata map keeps one value per name, so a header that a response repeats, such as two
+     * {@code X-Robots-Tag} lines, keeps only its last line there. A client that adds every line here too
+     * lets {@link #getHeaderValues(String)} return each of them, in the order received.
+     * </p>
+     *
+     * @param name the header name
+     * @param value the header value
+     */
+    public void addHeader(final String name, final String value) {
+        if (name != null && value != null) {
+            headerLines.add(new HeaderLine(name, value));
+        }
+    }
+
+    /**
+     * Gets the value of every line of a header added by {@link #addHeader(String, String)}, in the order received.
+     * The name is compared case-insensitively.
+     *
+     * @param name the header name
+     * @return the values, or an empty list if the header is absent or the client did not add its header lines
+     */
+    public List<String> getHeaderValues(final String name) {
+        if (name == null || headerLines.isEmpty()) {
+            return Collections.emptyList();
+        }
+        final List<String> values = new ArrayList<>();
+        for (final HeaderLine line : headerLines) {
+            if (name.equalsIgnoreCase(line.name())) {
+                values.add(line.value());
+            }
+        }
+        return values;
+    }
+
+    /**
      * Adds a child URL discovered from this response.
      *
      * @param url the child URL to add
@@ -455,5 +497,9 @@ public class ResponseData implements Closeable {
         if (isTemporaryFile) {
             FileUtil.deleteInBackground(responseBodyFile);
         }
+    }
+
+    /** One header field line of a response. */
+    private record HeaderLine(String name, String value) {
     }
 }

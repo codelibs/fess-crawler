@@ -19,7 +19,9 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.channels.Channels;
+import java.nio.file.Files;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Map;
@@ -28,7 +30,6 @@ import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.io.CloseableUtil;
-import org.codelibs.core.io.CopyUtil;
 import org.codelibs.core.io.FileUtil;
 import org.codelibs.core.io.InputStreamUtil;
 import org.codelibs.core.lang.StringUtil;
@@ -295,8 +296,9 @@ public class GcsClient extends AbstractCrawlerClient {
                     File outputFile = null;
                     try {
                         outputFile = createTempFile("crawler-GcsClient-", ".out", null);
-                        try (InputStream contentStream = Channels.newInputStream(blob.reader())) {
-                            CopyUtil.copy(contentStream, outputFile);
+                        try (InputStream contentStream = Channels.newInputStream(blob.reader());
+                                OutputStream out = Files.newOutputStream(outputFile.toPath())) {
+                            contentStream.transferTo(out);
                         }
                         responseData.setResponseBody(outputFile, true);
                         if (logger.isDebugEnabled()) {

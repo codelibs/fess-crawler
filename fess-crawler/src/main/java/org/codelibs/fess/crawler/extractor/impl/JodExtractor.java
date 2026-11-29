@@ -19,13 +19,15 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UnsupportedEncodingException;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.codelibs.core.io.CopyUtil;
+import org.codelibs.core.exception.IORuntimeException;
 import org.codelibs.core.io.FileUtil;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.crawler.Constants;
@@ -189,7 +191,11 @@ public class JodExtractor extends AbstractExtractor {
             outputFile = createTempFile("cmdextout_" + filePrefix + "_", "." + outExt, tempDir);
 
             // store to a file
-            CopyUtil.copy(in, inputFile);
+            try (OutputStream out = Files.newOutputStream(inputFile.toPath())) {
+                in.transferTo(out);
+            } catch (final IOException e) {
+                throw new IORuntimeException(e);
+            }
 
             LocalConverter.make(officeManager).convert(inputFile).to(outputFile).execute();
 

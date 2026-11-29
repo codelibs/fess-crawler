@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -474,5 +475,29 @@ public class ResponseDataTest extends PlainTestCase {
         assertTrue(data.hasResponseBody());
         assertEquals(2, data.getMetaDataMap().size());
         assertEquals(1, data.getChildUrlSet().size());
+    }
+
+    @Test
+    public void test_getHeaderValues_everyLineInOrder() {
+        final ResponseData data = new ResponseData();
+        data.addHeader("X-Robots-Tag", "googlebot: noindex");
+        data.addHeader("Content-Type", "text/html");
+        data.addHeader("x-robots-tag", "nofollow");
+
+        assertEquals(List.of("googlebot: noindex", "nofollow"), data.getHeaderValues("X-ROBOTS-TAG"));
+        assertEquals(List.of("text/html"), data.getHeaderValues("content-type"));
+        // the metadata map is not changed
+        assertTrue(data.getMetaDataMap().isEmpty());
+    }
+
+    @Test
+    public void test_getHeaderValues_absent() {
+        final ResponseData data = new ResponseData();
+        assertTrue(data.getHeaderValues("X-Robots-Tag").isEmpty());
+        data.addHeader("Content-Type", "text/html");
+        data.addHeader(null, "a");
+        data.addHeader("X-Robots-Tag", null);
+        assertTrue(data.getHeaderValues("X-Robots-Tag").isEmpty());
+        assertTrue(data.getHeaderValues(null).isEmpty());
     }
 }

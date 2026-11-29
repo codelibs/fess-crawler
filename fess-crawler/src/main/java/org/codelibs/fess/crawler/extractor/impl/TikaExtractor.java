@@ -80,7 +80,6 @@ import org.codelibs.core.beans.BeanDesc;
 import org.codelibs.core.beans.factory.BeanDescFactory;
 import org.codelibs.core.beans.util.BeanUtil;
 import org.codelibs.core.io.CloseableUtil;
-import org.codelibs.core.io.CopyUtil;
 import org.codelibs.core.io.FileUtil;
 import org.codelibs.core.io.PropertiesUtil;
 import org.codelibs.core.io.ReaderUtil;
@@ -658,7 +657,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                 // bytes a second time.
                 if (!isByteStream) {
                     try (OutputStream out = new FileOutputStream(tempFile)) {
-                        CopyUtil.copy(inputStream, out);
+                        inputStream.transferTo(out);
                     }
                 }
 

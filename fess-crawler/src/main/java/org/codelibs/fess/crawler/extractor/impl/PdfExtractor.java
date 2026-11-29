@@ -19,7 +19,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.Writer;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +51,7 @@ import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFileAttachment;
 import org.apache.pdfbox.text.PDFTextStripper;
-import org.codelibs.core.io.CopyUtil;
+import org.codelibs.core.exception.IORuntimeException;
 import org.codelibs.core.io.FileUtil;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.crawler.entity.ExtractData;
@@ -190,12 +192,16 @@ public class PdfExtractor extends PasswordBasedExtractor {
         try {
             // Spool the input to a temp file and load PDFBox from the file rather than
             // buffering the whole document into memory (the previous RandomAccessReadBuffer
-            // approach). This reduces peak heap for large PDFs; see createTempFile/CopyUtil
+            // approach). This reduces peak heap for large PDFs; see createTempFile
             // usage in JodExtractor for the same spool-to-disk convention used elsewhere in
             // this module. The temp file is removed in the outer finally block below, after
             // the PDDocument (and its file handle) has been closed.
             tempFile = createTempFile("pdfExtractor-", ".pdf", null);
-            CopyUtil.copy(limitInputStream(in, maxContentLength), tempFile);
+            try (OutputStream out = Files.newOutputStream(tempFile.toPath())) {
+                limitInputStream(in, maxContentLength).transferTo(out);
+            } catch (final IOException e) {
+                throw new IORuntimeException(e);
+            }
 
             try (PDDocument document = Loader.loadPDF(tempFile, password)) {
                 final BoundedTextWriter writer = new BoundedTextWriter(maxTextLength);

@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.codelibs.core.exception.IORuntimeException;
+import org.codelibs.core.io.CopyUtil;
 import org.codelibs.fess.crawler.Constants;
 import org.codelibs.fess.crawler.entity.AccessResultData;
 import org.codelibs.fess.crawler.entity.ResponseData;
@@ -204,7 +204,7 @@ public class FileTransformer extends HtmlTransformer {
      * @param resultData the result data to populate with file information
      * @throws CrawlerSystemException if the target file cannot be reserved, or if the output file
      *             cannot be opened or closed. I/O errors raised while copying the response body are
-     *             propagated as {@code IORuntimeException}, not wrapped here.
+     *             propagated as {@code IORuntimeException} by {@code CopyUtil}, not wrapped here.
      */
     @Override
     public void storeData(final ResponseData responseData, final ResultData resultData) {
@@ -220,11 +220,7 @@ public class FileTransformer extends HtmlTransformer {
 
         try {
             try (final InputStream is = responseData.getResponseBody(); final OutputStream os = new FileOutputStream(file)) {
-                try {
-                    is.transferTo(os);
-                } catch (final IOException e) {
-                    throw new IORuntimeException(e);
-                }
+                CopyUtil.copy(is, os);
             }
             completed = true;
         } catch (final IOException e) {

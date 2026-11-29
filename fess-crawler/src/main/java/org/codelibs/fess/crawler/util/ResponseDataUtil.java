@@ -19,6 +19,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 
+import org.codelibs.core.io.CopyUtil;
 import org.codelibs.core.io.FileUtil;
 import org.codelibs.fess.crawler.entity.ResponseData;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
@@ -50,7 +51,7 @@ public final class ResponseDataUtil {
             tempFile.setWritable(false, false);
             tempFile.setWritable(true, true);
             try (final FileOutputStream fos = new FileOutputStream(tempFile)) {
-                is.transferTo(fos);
+                CopyUtil.copy(is, fos);
             }
         } catch (final Exception e) {
             FileUtil.deleteInBackground(tempFile); // clean up

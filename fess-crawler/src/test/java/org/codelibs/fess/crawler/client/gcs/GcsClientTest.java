@@ -15,7 +15,10 @@
  */
 package org.codelibs.fess.crawler.client.gcs;
 
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -59,6 +62,8 @@ public class GcsClientTest extends PlainTestCase {
 
     private GenericContainer<?> gcsServer;
 
+    private String endpoint;
+
     @Override
     protected void setUp(final TestInfo testInfo) throws Exception {
         super.setUp(testInfo);
@@ -77,7 +82,7 @@ public class GcsClientTest extends PlainTestCase {
 
         String bucketName = "fess";
         Integer mappedPort = gcsServer.getFirstMappedPort();
-        String endpoint = String.format("http://%s:%s", gcsServer.getHost(), mappedPort);
+        endpoint = String.format("http://%s:%s", gcsServer.getHost(), mappedPort);
         logger.info("endpoint: {}", endpoint);
 
         StandardCrawlerContainer container = new StandardCrawlerContainer().singleton("mimeTypeHelper", MimeTypeHelperImpl.class)//
@@ -128,6 +133,34 @@ public class GcsClientTest extends PlainTestCase {
                 .setContentType("application/octet-stream")//
                 .setMetadata(Map.of("label", "label4"))//
                 .build(), "file4".getBytes());
+    }
+
+    @Test
+    public void test_doGet_tempFile() throws Exception {
+        final byte[] content = new byte[3 * 1024 * 1024 + 123];
+        for (int i = 0; i < content.length; i++) {
+            content[i] = (byte) (i * 31 + 7);
+        }
+        final Storage storage = StorageOptions.newBuilder()//
+                .setProjectId(PROJECT_ID)//
+                .setHost(endpoint)//
+                .setCredentials(NoCredentials.getInstance())//
+                .build()//
+                .getService();
+        storage.create(BlobInfo.newBuilder(BlobId.of("fess", "large/file.bin"))//
+                .setContentType("application/octet-stream")//
+                .build(), content);
+
+        gcsClient.setMaxCachedContentSize(1024);
+        try (final ResponseData responseData = gcsClient.doGet("gcs://fess/large/file.bin")) {
+            assertEquals(200, responseData.getHttpStatusCode());
+            assertEquals((long) content.length, responseData.getContentLength());
+            try (final InputStream body = responseData.getResponseBody()) {
+                // a body above the cache threshold is served from the temp file
+                assertTrue(body instanceof FileInputStream);
+                assertTrue(Arrays.equals(content, InputStreamUtil.getBytes(body)));
+            }
+        }
     }
 
     @Override

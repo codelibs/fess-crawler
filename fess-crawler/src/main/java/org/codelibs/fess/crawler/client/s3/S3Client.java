@@ -376,7 +376,11 @@ public class S3Client extends AbstractCrawlerClient {
                                 in.transferTo(out);
                             } catch (final IOException | RuntimeException e) {
                                 // Closing a partially read response can drain the remaining body.
-                                in.abort();
+                                try {
+                                    in.abort();
+                                } catch (final RuntimeException abortException) {
+                                    e.addSuppressed(abortException);
+                                }
                                 throw e;
                             }
                         }

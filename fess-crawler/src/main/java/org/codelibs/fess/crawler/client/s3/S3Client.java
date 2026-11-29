@@ -17,8 +17,11 @@ package org.codelibs.fess.crawler.client.s3;
 
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
+import java.nio.file.Files;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -28,7 +31,6 @@ import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.io.CloseableUtil;
-import org.codelibs.core.io.CopyUtil;
 import org.codelibs.core.io.FileUtil;
 import org.codelibs.core.io.InputStreamUtil;
 import org.codelibs.core.lang.StringUtil;
@@ -51,10 +53,12 @@ import org.codelibs.fess.crawler.util.UserInfoUtil;
 import jakarta.annotation.Resource;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.model.CommonPrefix;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectTaggingRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectTaggingResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
@@ -366,7 +370,16 @@ public class S3Client extends AbstractCrawlerClient {
                     try {
                         outputFile = createTempFile("crawler-S3Client-", ".out", null);
                         final GetObjectRequest getRequest = GetObjectRequest.builder().bucket(bucketName).key(path).build();
-                        CopyUtil.copy(awsS3Client.getObject(getRequest), outputFile);
+                        try (final OutputStream out = Files.newOutputStream(outputFile.toPath());
+                                final ResponseInputStream<GetObjectResponse> in = awsS3Client.getObject(getRequest)) {
+                            try {
+                                in.transferTo(out);
+                            } catch (final IOException | RuntimeException e) {
+                                // Closing a partially read response can drain the remaining body.
+                                in.abort();
+                                throw e;
+                            }
+                        }
                         responseData.setResponseBody(outputFile, true);
                         if (logger.isDebugEnabled()) {
                             logger.debug(

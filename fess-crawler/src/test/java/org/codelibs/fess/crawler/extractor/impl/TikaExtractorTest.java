@@ -1277,6 +1277,25 @@ public class TikaExtractorTest extends PlainTestCase {
         assertExtracted("日本語のテキスト", text.getBytes(StandardCharsets.UTF_8), "utf8.txt", "UTF-8");
     }
 
+    // a text declared as Shift_JIS is decoded as windows-31j by Tika, and its NEC and IBM extension characters must be kept
+    @Test
+    public void test_getText_declaredShiftJisText_extensionCharacters() throws Exception {
+        final String text = JAPANESE_TEXT + "㈱東京 ①番 髙橋 ～\r\n";
+        assertExtracted("㈱東京 ①番 髙橋 ～", text.getBytes("windows-31j"), "sjis.txt", "Shift_JIS");
+        assertExtracted("㈱東京 ①番 髙橋", text.getBytes("x-eucJP-Open"), "eucjp.txt", "EUC-JP");
+    }
+
+    // the declared charset is only a hint for the bytes of the source, and does not limit the characters of the extracted text
+    @Test
+    public void test_getText_charactersOutsideTheDeclaredCharset() throws Exception {
+        final byte[] data = JAPANESE_TEXT.getBytes(StandardCharsets.UTF_8);
+        for (final String contentEncoding : new String[] { "ISO-8859-1", "US-ASCII", "windows-1252", "unknown-charset" }) {
+            assertExtracted("日本語のテキスト", data, "utf8.txt", contentEncoding);
+        }
+        final String western = "A short note: the café in Zürich serves “crème brûlée” – 5 € each.\r\n".repeat(3);
+        assertExtracted("“crème brûlée” – 5 €", western.getBytes("windows-1252"), "western.txt", "ISO-8859-1");
+    }
+
     // Tika 4 takes a Shift_JIS text for UTF-16 when the lead bytes of all the characters are in the same column
     @Test
     public void test_getText_shiftJisText_evenAsciiRuns() throws Exception {

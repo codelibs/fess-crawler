@@ -1202,7 +1202,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * Returns a content from a writer.
      *
      * @param out A content writer.
-     * @param encoding An encoding.
+     * @param encoding The declared charset of the source. It does not limit the characters of the content.
      * @param normalizeText If true, normalize a text.
      * @return a content.
      * @throws TikaException if a Tika exception occurs.
@@ -1215,7 +1215,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * Returns a content from a writer.
      *
      * @param out A content writer.
-     * @param encoding An encoding.
+     * @param encoding The declared charset of the source. It does not limit the characters of the content.
      * @param normalizeText If true, normalize a text.
      * @param resourceName A resource name, for the log.
      * @return a content.
@@ -1224,9 +1224,10 @@ public class TikaExtractor extends PasswordBasedExtractor {
     protected String getContent(final ContentWriter out, final String encoding, final boolean normalizeText, final String resourceName)
             throws TikaException {
         File tempFile = null;
-        final String enc = encoding == null ? Constants.UTF_8 : encoding;
         try (DeferredFileOutputStream dfos = new DeferredFileOutputStream(memorySize, "tika", ".tmp", SystemUtils.getJavaIoTmpDir())) {
-            final BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(dfos, enc));
+            // the text is already decoded, so it is buffered as UTF-8: the declared charset of the source may lack some of its
+            // characters (e.g. Shift_JIS lacks the ones of windows-31j that a text declared as Shift_JIS is decoded with)
+            final BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(dfos, StandardCharsets.UTF_8));
             final Utf8LimitWriter limitWriter = new Utf8LimitWriter(writer, maxTextBytes);
             try {
                 out.accept(limitWriter);
@@ -1245,7 +1246,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                 tempFile = dfos.getFile();
             }
 
-            try (Reader reader = new InputStreamReader(getContentStream(dfos), enc)) {
+            try (Reader reader = new InputStreamReader(getContentStream(dfos), StandardCharsets.UTF_8)) {
                 if (normalizeText) {
                     return TextUtil.normalizeText(reader)
                             .initialCapacity(initialBufferSize)

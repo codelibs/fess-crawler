@@ -1338,4 +1338,71 @@ public class HtmlExtractorTest extends PlainTestCase {
         assertEquals("タイトル", data.getValues("title")[0]);
         assertEquals(0, data.getValues("bad").length);
     }
+
+    private String extractContent(final String body) {
+        return htmlExtractor.getText(toStream("<!DOCTYPE html><html><head><title>t</title></head><body>" + body + "</body></html>"), null)
+                .getContent()
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    @Test
+    public void test_content_separatesTableCells() {
+        assertEquals("alphacell betacell gammacell deltacell",
+                extractContent("<table><tr><td>alphacell</td><td>betacell</td></tr><tr><td>gammacell</td><td>deltacell</td></tr></table>"));
+    }
+
+    @Test
+    public void test_content_separatesBlockElements() {
+        assertEquals("divone divtwo itemone itemtwo paraone paratwo line breaker head tail",
+                extractContent("<div>divone</div><div>divtwo</div><ul><li>itemone</li><li>itemtwo</li></ul>"
+                        + "<p>paraone</p><p>paratwo</p>line<br>breaker<h1>head</h1>tail"));
+    }
+
+    @Test
+    public void test_content_keepsInlineElementsInTheWord() {
+        assertEquals("Hello Fessの検索 x2",
+                extractContent("<p><b>H</b>el<em>lo</em> <span>Fess</span>の<a href=\"/s\">検索</a> x<sup>2</sup></p>"));
+    }
+
+    @Test
+    public void test_content_excludesScriptStyleNoscriptTemplate() {
+        assertEquals("before after",
+                extractContent("before<script>var scriptword = 1;</script><script type=\"application/ld+json\">"
+                        + "{\"headline\":\"jsonldword\"}</script><style>.styleword { color: red; }</style>"
+                        + "<noscript><p>noscriptword</p></noscript><template><p>templateword</p></template>after"));
+    }
+
+    @Test
+    public void test_content_ofSelectedScriptElementIsKept() throws Exception {
+        final Field field = HtmlExtractor.class.getDeclaredField("contentXpath");
+        field.setAccessible(true);
+        field.set(htmlExtractor, "//SCRIPT");
+        assertEquals("var selected = 1;", extractContent("text<script>var selected = 1;</script>"));
+    }
+
+    @Test
+    public void test_content_deeplyNestedElements() throws Exception {
+        final String body = "<span>".repeat(40000) + "deepword" + "</span>".repeat(40000);
+        final AtomicReference<Object> result = new AtomicReference<>();
+        // a thread with a stack of 1 MB, as small as the one of a crawler thread can be
+        final Thread thread = new Thread(null, () -> {
+            try {
+                result.set(extractContent(body));
+            } catch (final Throwable t) {
+                result.set(t);
+            }
+        }, "deeplyNestedElements", 1024L * 1024L);
+        thread.start();
+        thread.join();
+        assertEquals("deepword", result.get());
+    }
+
+    @Test
+    public void test_jsonLd_isStillExtractedAsMetadata() {
+        final ExtractData data = newExtractor().getText(
+                toStream("<html><body>text<script type=\"application/ld+json\">{\"@type\":\"Article\"}</script></body></html>"), null);
+        assertEquals("text", data.getContent().trim());
+        assertEquals("Article", data.getValues(HtmlExtractor.JSONLD_TYPE_KEY)[0]);
+    }
 }

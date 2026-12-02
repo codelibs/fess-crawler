@@ -287,16 +287,25 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
         final Matcher matcher = getTagPattern().matcher(input);
         final StringBuilder sb = new StringBuilder();
         while (matcher.find()) {
-            final String tagStr = matcher.group();
-            final Matcher attrMatcher = ATTR_PATTERN.matcher(tagStr);
-            final StringBuilder buf = new StringBuilder(100);
-            while (attrMatcher.find()) {
-                buf.append(attrMatcher.group(1)).append(' ');
-            }
-            matcher.appendReplacement(sb, buf.toString().replace("\\", "\\\\").replace("$", "\\$"));
+            matcher.appendReplacement(sb, replaceTag(matcher.group()).replace("\\", "\\\\").replace("$", "\\$"));
         }
         matcher.appendTail(sb);
         return WHITESPACE_PATTERN.matcher(sb.toString()).replaceAll(" ").trim();
+    }
+
+    /**
+     * Returns the text that takes the place of a tag in the extracted content. This implementation returns the
+     * attribute values of the tag, each followed by a space, so a tag without attributes leaves nothing behind.
+     * @param tag The tag.
+     * @return The replacement of the tag.
+     */
+    protected String replaceTag(final String tag) {
+        final Matcher attrMatcher = ATTR_PATTERN.matcher(tag);
+        final StringBuilder buf = new StringBuilder(100);
+        while (attrMatcher.find()) {
+            buf.append(attrMatcher.group(1)).append(' ');
+        }
+        return buf.toString();
     }
 
     /**

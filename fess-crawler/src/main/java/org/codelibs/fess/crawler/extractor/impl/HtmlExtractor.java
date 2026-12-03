@@ -26,8 +26,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -107,6 +109,14 @@ public class HtmlExtractor extends AbstractXmlExtractor {
      */
     protected static final String JSONLD_XPATH = "//SCRIPT[translate(normalize-space(@type),"
             + "'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='application/ld+json']";
+
+    /** Elements whose content is not text of the page. */
+    private static final Set<String> NON_TEXT_ELEMENTS = Set.of("SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE");
+
+    /** Elements that sit within a line of text, so that their text can be a part of a word. */
+    private static final Set<String> INLINE_ELEMENTS = Set.of("A", "ABBR", "ACRONYM", "B", "BDI", "BDO", "BIG", "CITE", "CODE", "DATA",
+            "DEL", "DFN", "EM", "FONT", "I", "INS", "KBD", "MARK", "NOBR", "Q", "RB", "RP", "RT", "RTC", "RUBY", "S", "SAMP", "SMALL",
+            "SPAN", "STRIKE", "STRONG", "SUB", "SUP", "TIME", "TT", "U", "VAR", "WBR");
 
     /**
      * Single shared {@link XPathFactory}. {@code XPathFactory} itself is not
@@ -387,8 +397,9 @@ public class HtmlExtractor extends AbstractXmlExtractor {
 
         final Document document = parser.getDocument();
         try {
-            final ExtractData extractData = new ExtractData(
-                    StreamUtil.stream(getStringsByXPath(document, contentXpath)).get(stream -> stream.collect(Collectors.joining(" "))));
+            final ExtractData extractData =
+                    new ExtractData(StreamUtil.stream(getStringsByXPath(document, contentXpath, this::getContentText))
+                            .get(stream -> stream.collect(Collectors.joining(" "))));
             metadataXpathMap.entrySet().stream().forEach(e -> {
                 extractData.putValues(e.getKey(), getStringsByXPath(document, e.getValue()));
             });
@@ -722,6 +733,10 @@ public class HtmlExtractor extends AbstractXmlExtractor {
      * @return an array of strings extracted from the document
      */
     protected String[] getStringsByXPath(final Document document, final String path) {
+        return getStringsByXPath(document, path, Node::getTextContent);
+    }
+
+    private String[] getStringsByXPath(final Document document, final String path, final Function<Node, String> textReader) {
         final XPathExpression expr;
         try {
             expr = getXPathExpression(path);
@@ -746,7 +761,7 @@ public class HtmlExtractor extends AbstractXmlExtractor {
                     continue;
                 }
                 try {
-                    final String text = node.getTextContent();
+                    final String text = textReader.apply(node);
                     strList.add(text == null ? "" : text);
                 } catch (final DOMException ex) {
                     if (logger.isDebugEnabled()) {
@@ -760,6 +775,69 @@ public class HtmlExtractor extends AbstractXmlExtractor {
             // subsequent documents skip the failing node-set attempt instead of re-throwing.
             threadLocalNonNodeSetPaths.get().add(path);
             return evaluateNonNodeSet(document, path, e);
+        }
+    }
+
+    /**
+     * Returns the text of a node selected as content. Unlike {@link Node#getTextContent()}, it keeps the text of
+     * adjacent block elements, such as table cells, apart, and it leaves out the descendant elements whose content
+     * is not text of the page: scripts, style sheets, {@code noscript} and {@code template}.
+     *
+     * @param node the node selected by the content XPath
+     * @return the text of the node
+     */
+    protected String getContentText(final Node node) {
+        if (node.getNodeType() != Node.ELEMENT_NODE) {
+            return node.getTextContent();
+        }
+        final StringBuilder buf = new StringBuilder(1000);
+        appendContentText(node, buf);
+        return buf.toString().trim();
+    }
+
+    // walks the tree without recursion, as the depth of a page is not limited
+    private void appendContentText(final Node root, final StringBuilder buf) {
+        Node node = root.getFirstChild();
+        while (node != null) {
+            boolean descends = false;
+            switch (node.getNodeType()) {
+            case Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> buf.append(node.getNodeValue());
+            case Node.ELEMENT_NODE -> {
+                if (isBlockElement(node)) {
+                    appendSeparator(buf);
+                }
+                descends = !NON_TEXT_ELEMENTS.contains(node.getNodeName().toUpperCase(Locale.ROOT));
+            }
+            case Node.ENTITY_REFERENCE_NODE -> descends = true;
+            default -> {
+                // comments and processing instructions are not text
+            }
+            }
+            if (descends && node.getFirstChild() != null) {
+                node = node.getFirstChild();
+                continue;
+            }
+            // leave the node, and every ancestor that ends with it
+            while (node != null && node != root) {
+                if (isBlockElement(node)) {
+                    appendSeparator(buf);
+                }
+                if (node.getNextSibling() != null) {
+                    break;
+                }
+                node = node.getParentNode();
+            }
+            node = node == null || node == root ? null : node.getNextSibling();
+        }
+    }
+
+    private boolean isBlockElement(final Node node) {
+        return node.getNodeType() == Node.ELEMENT_NODE && !INLINE_ELEMENTS.contains(node.getNodeName().toUpperCase(Locale.ROOT));
+    }
+
+    private void appendSeparator(final StringBuilder buf) {
+        if (buf.length() > 0 && !Character.isWhitespace(buf.charAt(buf.length() - 1))) {
+            buf.append(' ');
         }
     }
 

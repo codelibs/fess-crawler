@@ -117,7 +117,6 @@ import jakarta.annotation.PostConstruct;
  * The class also supports configuration options such as:
  * </p>
  * <ul>
- *   <li>Output encoding</li>
  *   <li>Maximum compression ratio and uncompression size</li>
  *   <li>Initial buffer size</li>
  *   <li>Memory size for temporary file storage</li>
@@ -209,15 +208,6 @@ public class TikaExtractor extends PasswordBasedExtractor {
 
     /** PDF parser config used when the {@link #TIKA_PDF_CONFIG} parameter is not given. */
     private static final PDFParserConfig DEFAULT_PDF_PARSER_CONFIG = createPdfParserConfig();
-
-    /**
-     * Output encoding used when materializing extracted content into a byte
-     * stream (e.g. read-as-text fallbacks). This setter intentionally does
-     * <em>not</em> influence the JVM-stream capture/replay path used by
-     * {@link #muteSystemStreams()} / {@link #replayCapturedBytes(BoundedByteArrayOutputStream, boolean)};
-     * see those methods for the rationale.
-     */
-    protected String outputEncoding = Constants.UTF_8;
 
     /**
      * If true, read a content as a text when an extraction fails.
@@ -646,7 +636,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
             try {
                 final String resourceName = params == null ? null : params.get(ExtractData.RESOURCE_NAME_KEY);
                 final String contentType = params == null ? null : params.get(ExtractData.CONTENT_TYPE);
-                String contentEncoding = params == null ? null : params.get(ExtractData.CONTENT_ENCODING);
+                final String contentEncoding = params == null ? null : params.get(ExtractData.CONTENT_ENCODING);
                 final boolean normalizeText = params == null ? true : !Constants.FALSE.equalsIgnoreCase(params.get(NORMALIZE_TEXT));
                 final boolean stripHtmlTags = params != null && "true".equalsIgnoreCase(params.get(STRIP_HTML_TAGS));
                 final String password = getPassword(params);
@@ -669,7 +659,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                         parser.parse(in, new BodyContentHandler(writer), metadata, parseContext);
                     }
-                }, contentEncoding, normalizeText, resourceName);
+                }, normalizeText, resourceName);
                 if (StringUtil.isBlank(content)) {
                     // OCR is slow and has already run in the first parse, so the retries skip it.
                     final ParseContext retryParseContext = createParseContext(parser, params);
@@ -683,7 +673,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                             try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                                 parser.parse(in, new BodyContentHandler(writer), metadata2, retryParseContext);
                             }
-                        }, contentEncoding, normalizeText, resourceName);
+                        }, normalizeText, resourceName);
                     }
                     if (StringUtil.isBlank(content) && contentType != null) {
                         if (logger.isDebugEnabled()) {
@@ -694,7 +684,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                             try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                                 parser.parse(in, new BodyContentHandler(writer), metadata3, retryParseContext);
                             }
-                        }, contentEncoding, normalizeText, resourceName);
+                        }, normalizeText, resourceName);
                     }
 
                     if (StringUtil.isBlank(content)) {
@@ -717,10 +707,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                         if (logger.isDebugEnabled()) {
                             logger.debug("read the content as a text.");
                         }
-                        if (contentEncoding == null) {
-                            contentEncoding = Constants.UTF_8;
-                        }
-                        final String enc = contentEncoding;
+                        final String enc = contentEncoding == null ? Constants.UTF_8 : contentEncoding;
                         content = getContent(writer -> {
                             BufferedReader br = null;
                             try {
@@ -740,7 +727,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                             } finally {
                                 CloseableUtil.closeQuietly(br);
                             }
-                        }, contentEncoding, normalizeText, resourceName);
+                        }, normalizeText, resourceName);
                     }
                 }
                 // Strip HTML tags if explicitly requested via params
@@ -903,12 +890,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * extractions never serialize on it.
      *
      * <p>The replacement {@link PrintStream}s are constructed with the auto-flush
-     * two-arg form, which the JVM wraps using {@link Charset#defaultCharset()}.
-     * The configured {@link #outputEncoding} is intentionally <em>not</em> applied
-     * here: third-party libraries (Tika, PDFBox, POI, JBIG2-ImageIO) write
-     * diagnostics through {@link System#out}/{@link System#err} using the JVM
-     * default charset, and forcing a different encoder would risk character
-     * substitution for code points not representable in that encoding. See
+     * two-arg form, which the JVM wraps using {@link Charset#defaultCharset()},
+     * the charset that third-party libraries (Tika, PDFBox, POI, JBIG2-ImageIO)
+     * write their diagnostics in through {@link System#out}/{@link System#err}. See
      * {@link #replayCapturedBytes(BoundedByteArrayOutputStream, boolean)} for the
      * matching decode side.
      */
@@ -982,10 +966,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * WARN, matching the severity of the original Tika diagnostic channels.
      * Visible for testing so that subclasses can intercept the replayed text.
      *
-     * <p>The decode charset is deliberately {@link Charset#defaultCharset()} and
-     * <em>not</em> the configurable {@link #outputEncoding}. {@link #muteSystemStreams()}
-     * installs {@code PrintStream}s that wrap the JVM default charset, so this
-     * choice guarantees a lossless round-trip of whatever Tika/PDFBox/POI wrote
+     * <p>The decode charset is deliberately {@link Charset#defaultCharset()}.
+     * {@link #muteSystemStreams()} installs {@code PrintStream}s that wrap the
+     * JVM default charset, so this choice guarantees a lossless round-trip of whatever Tika/PDFBox/POI wrote
      * to {@link System#out}/{@link System#err}.
      *
      * @param buffer captured byte buffer; ignored when empty
@@ -996,8 +979,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
             return;
         }
         // Must match the encoder used by muteSystemStreams() — PrintStream(out, true)
-        // wraps Charset.defaultCharset(). outputEncoding is intentionally not used
-        // here; see the Javadoc above.
+        // wraps Charset.defaultCharset().
         final Charset charset = Charset.defaultCharset();
         final String text = new String(buffer.toByteArray(), charset);
         if (text.isEmpty()) {
@@ -1202,31 +1184,28 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * Returns a content from a writer.
      *
      * @param out A content writer.
-     * @param encoding An encoding.
      * @param normalizeText If true, normalize a text.
      * @return a content.
      * @throws TikaException if a Tika exception occurs.
      */
-    protected String getContent(final ContentWriter out, final String encoding, final boolean normalizeText) throws TikaException {
-        return getContent(out, encoding, normalizeText, null);
+    protected String getContent(final ContentWriter out, final boolean normalizeText) throws TikaException {
+        return getContent(out, normalizeText, null);
     }
 
     /**
      * Returns a content from a writer.
      *
      * @param out A content writer.
-     * @param encoding An encoding.
      * @param normalizeText If true, normalize a text.
      * @param resourceName A resource name, for the log.
      * @return a content.
      * @throws TikaException if a Tika exception occurs.
      */
-    protected String getContent(final ContentWriter out, final String encoding, final boolean normalizeText, final String resourceName)
-            throws TikaException {
+    protected String getContent(final ContentWriter out, final boolean normalizeText, final String resourceName) throws TikaException {
         File tempFile = null;
-        final String enc = encoding == null ? Constants.UTF_8 : encoding;
         try (DeferredFileOutputStream dfos = new DeferredFileOutputStream(memorySize, "tika", ".tmp", SystemUtils.getJavaIoTmpDir())) {
-            final BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(dfos, enc));
+            // the text is already decoded, and UTF-8 keeps all of its characters
+            final BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(dfos, StandardCharsets.UTF_8));
             final Utf8LimitWriter limitWriter = new Utf8LimitWriter(writer, maxTextBytes);
             try {
                 out.accept(limitWriter);
@@ -1245,7 +1224,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                 tempFile = dfos.getFile();
             }
 
-            try (Reader reader = new InputStreamReader(getContentStream(dfos), enc)) {
+            try (Reader reader = new InputStreamReader(getContentStream(dfos), StandardCharsets.UTF_8)) {
                 if (normalizeText) {
                     return TextUtil.normalizeText(reader)
                             .initialCapacity(initialBufferSize)
@@ -1312,23 +1291,6 @@ public class TikaExtractor extends PasswordBasedExtractor {
          * @throws SAXException if a SAX exception occurs.
          */
         void accept(Writer writer) throws IOException, TikaException, SAXException;
-    }
-
-    /**
-     * Sets the output encoding used for materializing extracted content.
-     *
-     * <p>Note: this setting does not affect how bytes captured from muted
-     * {@link System#out}/{@link System#err} are decoded for replay through the
-     * logger. Those bytes are written by Tika/PDFBox/POI through
-     * {@link PrintStream}s the JVM wraps with {@link Charset#defaultCharset()},
-     * so the capture/replay path always uses the JVM default charset to avoid
-     * lossy substitution of non-ASCII diagnostic text. See
-     * {@link #replayCapturedBytes(BoundedByteArrayOutputStream, boolean)}.
-     *
-     * @param outputEncoding The output encoding.
-     */
-    public void setOutputEncoding(final String outputEncoding) {
-        this.outputEncoding = outputEncoding;
     }
 
     /**

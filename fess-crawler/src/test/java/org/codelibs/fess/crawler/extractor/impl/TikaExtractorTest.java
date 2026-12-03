@@ -1059,16 +1059,15 @@ public class TikaExtractorTest extends PlainTestCase {
 
     /**
      * Locks down the encoding contract for the muted-stream capture/replay path:
-     * regardless of {@link TikaExtractor#setOutputEncoding(String)}, bytes
-     * written to {@link System#out}/{@link System#err} during extraction must be
+     * bytes written to {@link System#out}/{@link System#err} during extraction must be
      * decoded with {@link java.nio.charset.Charset#defaultCharset()} so that the
      * replayed text is a lossless round-trip of what Tika/PDFBox/POI emitted
      * (which they emit through {@link PrintStream}s the JVM wraps with the JVM
-     * default charset). A different output encoding here would risk character
+     * default charset). A different charset here would risk character
      * substitution for diagnostics containing non-ASCII text.
      */
     @Test
-    public void test_capturedSystemStreams_useDefaultCharsetRegardlessOfOutputEncoding() throws Exception {
+    public void test_capturedSystemStreams_useDefaultCharset() throws Exception {
         final String marker = "Türkçe-日本語-✓";
         // Round-trip is only meaningful when the JVM default charset can actually
         // represent the marker. On platforms whose default is e.g. ISO-8859-1
@@ -1091,10 +1090,6 @@ public class TikaExtractorTest extends PlainTestCase {
                 }
             }
         };
-        // Pick an outputEncoding that cannot represent every code point in the
-        // marker; if the capture/replay path were (incorrectly) using
-        // outputEncoding, characters such as '日' would be substituted with '?'.
-        spy.setOutputEncoding("ISO-8859-1");
         spy.init();
 
         final InputStream in = ResourceUtil.getResourceAsStream("extractor/test.txt");
@@ -1275,6 +1270,25 @@ public class TikaExtractorTest extends PlainTestCase {
         final String russian = "Это обычный текст на русском языке для проверки поиска.\n".repeat(3);
         assertExtracted("обычный текст", russian.getBytes("windows-1251"), "ru.txt", "UTF-8");
         assertExtracted("日本語のテキスト", text.getBytes(StandardCharsets.UTF_8), "utf8.txt", "UTF-8");
+    }
+
+    // a text declared as Shift_JIS is decoded as windows-31j by Tika, and its NEC and IBM extension characters must be kept
+    @Test
+    public void test_getText_declaredShiftJisText_extensionCharacters() throws Exception {
+        final String text = JAPANESE_TEXT + "㈱東京 ①番 髙橋 ～\r\n";
+        assertExtracted("㈱東京 ①番 髙橋 ～", text.getBytes("windows-31j"), "sjis.txt", "Shift_JIS");
+        assertExtracted("㈱東京 ①番 髙橋", text.getBytes("x-eucJP-Open"), "eucjp.txt", "EUC-JP");
+    }
+
+    // the declared charset is only a hint for the bytes of the source, and does not limit the characters of the extracted text
+    @Test
+    public void test_getText_charactersOutsideTheDeclaredCharset() throws Exception {
+        final byte[] data = JAPANESE_TEXT.getBytes(StandardCharsets.UTF_8);
+        for (final String contentEncoding : new String[] { "ISO-8859-1", "US-ASCII", "windows-1252", "unknown-charset" }) {
+            assertExtracted("日本語のテキスト", data, "utf8.txt", contentEncoding);
+        }
+        final String western = "A short note: the café in Zürich serves “crème brûlée” – 5 € each.\r\n".repeat(3);
+        assertExtracted("“crème brûlée” – 5 €", western.getBytes("windows-1252"), "western.txt", "ISO-8859-1");
     }
 
     // Tika 4 takes a Shift_JIS text for UTF-16 when the lead bytes of all the characters are in the same column

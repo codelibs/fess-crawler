@@ -232,6 +232,11 @@ public class XmlTransformer extends AbstractTransformer {
         documentBuilderFactoryThreadLocal = ThreadLocal.withInitial(this::createDocumentBuilderFactory);
     }
 
+    /**
+     * Returns the {@link DocumentBuilderFactory} of the current thread.
+     *
+     * @return the factory for the current thread
+     */
     protected DocumentBuilderFactory getDocumentBuilderFactory() {
         return documentBuilderFactoryThreadLocal.get();
     }

@@ -52,8 +52,10 @@ public class WebPOcrParser implements Parser {
 
     private static final Set<MediaType> SUPPORTED_TYPES = Collections.singleton(MediaType.image("webp"));
 
+    /** Parser that reads the metadata of the image. */
     private final WebPParser webPParser = new WebPParser();
 
+    /** Parser that runs OCR on the image. */
     private final TesseractOCRParser ocrParser;
 
     /**

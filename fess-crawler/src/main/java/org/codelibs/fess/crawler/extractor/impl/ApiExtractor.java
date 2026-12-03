@@ -324,6 +324,9 @@ public class ApiExtractor extends AbstractExtractor {
      * {@link #url} unless the operator has set {@link #allowExtractorUrlOverride} to {@code true}
      * <em>and</em> the params Map carries a non-blank {@link #PARAM_EXTRACTOR_URL} entry whose
      * scheme is {@code http} or {@code https}. Disallowed override values are logged and ignored.
+     *
+     * @param params the extraction parameters, may be null
+     * @return the URL to POST to
      */
     protected String resolveTargetUrl(final Map<String, String> params) {
         if (params == null) {
@@ -759,7 +762,9 @@ public class ApiExtractor extends AbstractExtractor {
     /** Internal signal that a response was retryable; carries the status and any Retry-After hint. */
     @SuppressWarnings("serial")
     protected static class RetryableStatusException extends IOException {
+        /** The HTTP status code of the response. */
         final int statusCode;
+        /** The delay requested by the Retry-After header, in milliseconds. */
         final long retryAfterMs;
 
         RetryableStatusException(final int statusCode, final long retryAfterMs) {

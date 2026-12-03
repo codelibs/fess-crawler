@@ -72,6 +72,7 @@ import org.apache.tika.parser.DefaultParser;
 import org.apache.tika.parser.ParseContext;
 import org.apache.tika.parser.Parser;
 import org.apache.tika.parser.PasswordProvider;
+import org.apache.tika.parser.feed.FeedParser;
 import org.apache.tika.parser.image.WebPParser;
 import org.apache.tika.parser.ocr.TesseractOCRConfig;
 import org.apache.tika.parser.pdf.PDFParserConfig;
@@ -346,11 +347,13 @@ public class TikaExtractor extends PasswordBasedExtractor {
             // an empty document is not an error, it just has no content
             config.setThrowOnZeroBytes(false);
             final MediaTypeRegistry registry = MediaTypeRegistry.getDefaultRegistry();
-            // WebPParser does not run the OCR enrichers, so WebPOcrParser takes over image/webp
-            final DefaultParser defaultParser = new DefaultParser(registry, new ServiceLoader(), List.of(WebPParser.class));
+            // WebPParser does not run the OCR enrichers, so WebPOcrParser takes over image/webp.
+            // FeedParser drops the feed entries that have no link, so AllEntriesFeedParser takes over the feeds.
+            final DefaultParser defaultParser =
+                    new DefaultParser(registry, new ServiceLoader(), List.of(WebPParser.class, FeedParser.class));
             try {
-                return AutoDetectParser.build(new CompositeParser(registry, defaultParser, new WebPOcrParser()), new DefaultDetector(),
-                        config);
+                return AutoDetectParser.build(new CompositeParser(registry, defaultParser, new WebPOcrParser(), new AllEntriesFeedParser()),
+                        new DefaultDetector(), config);
             } catch (final TikaConfigException e) {
                 throw new IllegalStateException("Failed to create the WebP OCR parser.", e);
             }

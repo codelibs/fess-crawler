@@ -1679,4 +1679,56 @@ public class TikaExtractorTest extends PlainTestCase {
         final int bytes = content.getBytes(StandardCharsets.UTF_8).length;
         Assertions.assertTrue(bytes > 900_000 && bytes <= 1_000_000, "the text is cut at the limit: " + bytes);
     }
+
+    // RSS 2.0 does not require an item to have a link, and such an item is as much a part of the feed as any other
+    @Test
+    public void test_getText_rssItemWithoutLink() {
+        final String content = extractFeed("<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\"><channel>"
+                + "<title>channelword</title><link>http://example.com/</link><description>channeltext</description>"
+                + "<item><title>linklesstitle</title><description>&lt;p&gt;linkless&lt;/p&gt;text</description></item>"
+                + "<item><title>linkedtitle</title><link>http://example.com/a</link><description>linkedtext</description></item>"
+                + "<item><description>descriptiononly</description></item></channel></rss>", "feed.rss");
+
+        Assertions.assertTrue(content.contains("channelword channeltext linklesstitle linklesstext linkedtitle linkedtext descriptiononly"),
+                content);
+    }
+
+    @Test
+    public void test_getText_atomEntryWithoutLink() {
+        final String content = extractFeed("<?xml version=\"1.0\" encoding=\"UTF-8\"?><feed xmlns=\"http://www.w3.org/2005/Atom\">"
+                + "<title>feedword</title><subtitle>feedtext</subtitle>"
+                + "<entry><title>linklesstitle</title><summary>linklesstext</summary></entry>"
+                + "<entry><title>linkedtitle</title><link href=\"http://example.com/a\"/><summary>linkedtext</summary></entry></feed>",
+                "feed.atom");
+
+        Assertions.assertTrue(content.contains("feedword feedtext linklesstitle linklesstext linkedtitle linkedtext"), content);
+    }
+
+    // a feed is read without a document type declaration, as an external entity could read a file of the crawler
+    @Test
+    public void test_getText_rssDoctypeIsNotExpanded() throws IOException {
+        final Path secret = Files.createTempFile("feed-entity", ".txt");
+        secret.toFile().deleteOnExit();
+        Files.writeString(secret, "secretword");
+        final String feed = "<?xml version=\"1.0\"?><!DOCTYPE rss [<!ENTITY x SYSTEM \"" + secret.toUri() + "\">]>"
+                + "<rss version=\"2.0\"><channel><title>t</title><link>http://example.com/</link><description>d</description>"
+                + "<item><description>&x;</description></item></channel></rss>";
+
+        String content;
+        try {
+            content = extractFeed(feed, "feed.rss");
+        } catch (final ExtractException e) {
+            content = "";
+        }
+
+        Assertions.assertFalse(content.contains("secretword"), content);
+    }
+
+    private String extractFeed(final String feed, final String resourceName) {
+        final Map<String, String> params = new HashMap<>();
+        params.put(ExtractData.RESOURCE_NAME_KEY, resourceName);
+        return tikaExtractor.getText(new ByteArrayInputStream(feed.getBytes(StandardCharsets.UTF_8)), params)
+                .getContent()
+                .replaceAll("\\s+", " ");
+    }
 }

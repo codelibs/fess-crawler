@@ -117,7 +117,6 @@ import jakarta.annotation.PostConstruct;
  * The class also supports configuration options such as:
  * </p>
  * <ul>
- *   <li>Output encoding</li>
  *   <li>Maximum compression ratio and uncompression size</li>
  *   <li>Initial buffer size</li>
  *   <li>Memory size for temporary file storage</li>
@@ -209,15 +208,6 @@ public class TikaExtractor extends PasswordBasedExtractor {
 
     /** PDF parser config used when the {@link #TIKA_PDF_CONFIG} parameter is not given. */
     private static final PDFParserConfig DEFAULT_PDF_PARSER_CONFIG = createPdfParserConfig();
-
-    /**
-     * Output encoding used when materializing extracted content into a byte
-     * stream (e.g. read-as-text fallbacks). This setter intentionally does
-     * <em>not</em> influence the JVM-stream capture/replay path used by
-     * {@link #muteSystemStreams()} / {@link #replayCapturedBytes(BoundedByteArrayOutputStream, boolean)};
-     * see those methods for the rationale.
-     */
-    protected String outputEncoding = Constants.UTF_8;
 
     /**
      * If true, read a content as a text when an extraction fails.
@@ -900,12 +890,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * extractions never serialize on it.
      *
      * <p>The replacement {@link PrintStream}s are constructed with the auto-flush
-     * two-arg form, which the JVM wraps using {@link Charset#defaultCharset()}.
-     * The configured {@link #outputEncoding} is intentionally <em>not</em> applied
-     * here: third-party libraries (Tika, PDFBox, POI, JBIG2-ImageIO) write
-     * diagnostics through {@link System#out}/{@link System#err} using the JVM
-     * default charset, and forcing a different encoder would risk character
-     * substitution for code points not representable in that encoding. See
+     * two-arg form, which the JVM wraps using {@link Charset#defaultCharset()},
+     * the charset that third-party libraries (Tika, PDFBox, POI, JBIG2-ImageIO)
+     * write their diagnostics in through {@link System#out}/{@link System#err}. See
      * {@link #replayCapturedBytes(BoundedByteArrayOutputStream, boolean)} for the
      * matching decode side.
      */
@@ -979,10 +966,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * WARN, matching the severity of the original Tika diagnostic channels.
      * Visible for testing so that subclasses can intercept the replayed text.
      *
-     * <p>The decode charset is deliberately {@link Charset#defaultCharset()} and
-     * <em>not</em> the configurable {@link #outputEncoding}. {@link #muteSystemStreams()}
-     * installs {@code PrintStream}s that wrap the JVM default charset, so this
-     * choice guarantees a lossless round-trip of whatever Tika/PDFBox/POI wrote
+     * <p>The decode charset is deliberately {@link Charset#defaultCharset()}.
+     * {@link #muteSystemStreams()} installs {@code PrintStream}s that wrap the
+     * JVM default charset, so this choice guarantees a lossless round-trip of whatever Tika/PDFBox/POI wrote
      * to {@link System#out}/{@link System#err}.
      *
      * @param buffer captured byte buffer; ignored when empty
@@ -993,8 +979,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
             return;
         }
         // Must match the encoder used by muteSystemStreams() — PrintStream(out, true)
-        // wraps Charset.defaultCharset(). outputEncoding is intentionally not used
-        // here; see the Javadoc above.
+        // wraps Charset.defaultCharset().
         final Charset charset = Charset.defaultCharset();
         final String text = new String(buffer.toByteArray(), charset);
         if (text.isEmpty()) {
@@ -1306,23 +1291,6 @@ public class TikaExtractor extends PasswordBasedExtractor {
          * @throws SAXException if a SAX exception occurs.
          */
         void accept(Writer writer) throws IOException, TikaException, SAXException;
-    }
-
-    /**
-     * Sets the output encoding used for materializing extracted content.
-     *
-     * <p>Note: this setting does not affect how bytes captured from muted
-     * {@link System#out}/{@link System#err} are decoded for replay through the
-     * logger. Those bytes are written by Tika/PDFBox/POI through
-     * {@link PrintStream}s the JVM wraps with {@link Charset#defaultCharset()},
-     * so the capture/replay path always uses the JVM default charset to avoid
-     * lossy substitution of non-ASCII diagnostic text. See
-     * {@link #replayCapturedBytes(BoundedByteArrayOutputStream, boolean)}.
-     *
-     * @param outputEncoding The output encoding.
-     */
-    public void setOutputEncoding(final String outputEncoding) {
-        this.outputEncoding = outputEncoding;
     }
 
     /**

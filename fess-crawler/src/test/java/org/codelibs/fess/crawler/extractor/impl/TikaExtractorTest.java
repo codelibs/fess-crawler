@@ -1059,16 +1059,15 @@ public class TikaExtractorTest extends PlainTestCase {
 
     /**
      * Locks down the encoding contract for the muted-stream capture/replay path:
-     * regardless of {@link TikaExtractor#setOutputEncoding(String)}, bytes
-     * written to {@link System#out}/{@link System#err} during extraction must be
+     * bytes written to {@link System#out}/{@link System#err} during extraction must be
      * decoded with {@link java.nio.charset.Charset#defaultCharset()} so that the
      * replayed text is a lossless round-trip of what Tika/PDFBox/POI emitted
      * (which they emit through {@link PrintStream}s the JVM wraps with the JVM
-     * default charset). A different output encoding here would risk character
+     * default charset). A different charset here would risk character
      * substitution for diagnostics containing non-ASCII text.
      */
     @Test
-    public void test_capturedSystemStreams_useDefaultCharsetRegardlessOfOutputEncoding() throws Exception {
+    public void test_capturedSystemStreams_useDefaultCharset() throws Exception {
         final String marker = "Türkçe-日本語-✓";
         // Round-trip is only meaningful when the JVM default charset can actually
         // represent the marker. On platforms whose default is e.g. ISO-8859-1
@@ -1091,10 +1090,6 @@ public class TikaExtractorTest extends PlainTestCase {
                 }
             }
         };
-        // Pick an outputEncoding that cannot represent every code point in the
-        // marker; if the capture/replay path were (incorrectly) using
-        // outputEncoding, characters such as '日' would be substituted with '?'.
-        spy.setOutputEncoding("ISO-8859-1");
         spy.init();
 
         final InputStream in = ResourceUtil.getResourceAsStream("extractor/test.txt");

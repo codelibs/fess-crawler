@@ -43,6 +43,9 @@ public class OpenSearchResultList<E> extends ArrayList<E> {
      */
     private long tookInMillis;
 
+    /**
+     * Elements that could not be read.
+     */
     private List<E> unreadableList = new ArrayList<>();
 
     /**

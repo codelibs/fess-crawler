@@ -832,6 +832,12 @@ public class EmlExtractor extends AbstractExtractor {
 
         /** Decoded attachment filenames. */
         protected List<String> attachmentNames = new ArrayList<>();
+
+        /**
+         * Creates an empty context.
+         */
+        protected BodyExtractionContext() {
+        }
     }
 
     /**

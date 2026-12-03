@@ -74,6 +74,7 @@ import org.apache.tika.parser.Parser;
 import org.apache.tika.parser.PasswordProvider;
 import org.apache.tika.parser.feed.FeedParser;
 import org.apache.tika.parser.image.WebPParser;
+import org.apache.tika.parser.microsoft.rtf.RTFParser;
 import org.apache.tika.parser.ocr.TesseractOCRConfig;
 import org.apache.tika.parser.pdf.PDFParserConfig;
 import org.apache.tika.sax.BodyContentHandler;
@@ -339,11 +340,12 @@ public class TikaExtractor extends PasswordBasedExtractor {
             final MediaTypeRegistry registry = MediaTypeRegistry.getDefaultRegistry();
             // WebPParser does not run the OCR enrichers, so WebPOcrParser takes over image/webp.
             // FeedParser drops the feed entries that have no link, so AllEntriesFeedParser takes over the feeds.
+            // RTFParser drops the beginning of a document without a font table, so NoFontTableRtfParser takes its place.
             final DefaultParser defaultParser =
-                    new DefaultParser(registry, new ServiceLoader(), List.of(WebPParser.class, FeedParser.class));
+                    new DefaultParser(registry, new ServiceLoader(), List.of(WebPParser.class, FeedParser.class, RTFParser.class));
             try {
-                return AutoDetectParser.build(new CompositeParser(registry, defaultParser, new WebPOcrParser(), new AllEntriesFeedParser()),
-                        new DefaultDetector(), config);
+                return AutoDetectParser.build(new CompositeParser(registry, defaultParser, new WebPOcrParser(), new AllEntriesFeedParser(),
+                        new NoFontTableRtfParser()), new DefaultDetector(), config);
             } catch (final TikaConfigException e) {
                 throw new IllegalStateException("Failed to create the WebP OCR parser.", e);
             }

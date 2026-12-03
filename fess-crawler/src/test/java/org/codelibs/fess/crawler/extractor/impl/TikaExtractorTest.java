@@ -1745,4 +1745,79 @@ public class TikaExtractorTest extends PlainTestCase {
                 .getContent()
                 .replaceAll("\\s+", " ");
     }
+
+    // Tika drops the text that precedes the first paragraph control word of a document without a font table
+    @Test
+    public void test_getText_rtfWithoutFontTable() {
+        final String content = extractRtf("{\\rtf1\\ansi\\deff0 RTFNOFONT \\u26085?\\u26412?\\par}").getContent();
+
+        Assertions.assertTrue(content.contains("RTFNOFONT 日本"), content);
+    }
+
+    @Test
+    public void test_getText_rtfWithoutFontTableAndParagraph() {
+        final String content = extractRtf("{\\rtf1\\ansi \\u9736?\\u9793?}").getContent();
+
+        Assertions.assertTrue(content.contains("☈♁"), content);
+    }
+
+    @Test
+    public void test_getText_rtfWithoutFontTableWithAGroupInTheText() {
+        final String content = extractRtf("{\\rtf1\\ansi before {\\b bold} after\\par}").getContent();
+
+        Assertions.assertTrue(content.contains("before bold after"), content);
+    }
+
+    @Test
+    public void test_getText_rtfWithoutFontTableStartingWithHexEscape() {
+        final String content = extractRtf("{\\rtf1\\ansi{\\*\\generator Gen;}\\'e9t\\'e9\\par}").getContent();
+
+        Assertions.assertTrue(content.contains("été"), content);
+        Assertions.assertFalse(content.contains("Gen"), content);
+    }
+
+    @Test
+    public void test_getText_rtfWithoutFontTableKeepsTheInformationGroup() {
+        final ExtractData extractData = extractRtf("{\\rtf1\\ansi{\\info{\\title RtfTitle}}{\\colortbl;}\\{braces\\} Body\\par}");
+
+        Assertions.assertTrue(extractData.getContent().contains("{braces} Body"), extractData.getContent());
+        Assertions.assertFalse(extractData.getContent().contains("RtfTitle"), extractData.getContent());
+        assertEquals("RtfTitle", extractData.getValues("dc:title")[0].trim());
+    }
+
+    // a document with a font table, or one whose header ends before any text, reaches Tika byte for byte
+    @Test
+    public void test_rtfParserLeavesOtherDocumentsUnchanged() throws IOException {
+        for (final String rtf : List.of("{\\rtf1\\ansi{\\fonttbl{\\f0\\fswiss Arial;}}\\f0\\fs20 \\u9736? text\\par}",
+                "{\\rtf1\\ansi{\\colortbl;\\red0\\green0\\blue0;}\r\n\\pard text\\par}", "{\\rtf1{\\pict\\bin4 }}{{}text}",
+                "{\\rtf1\\ansi{\\*\\x \\{ \\} text}}", "not RTF \\", "")) {
+            assertEquals(rtf, endHeaderBeforeText(rtf));
+        }
+    }
+
+    @Test
+    public void test_rtfParserEndsTheHeaderBeforeTheFirstText() throws IOException {
+        assertEquals("{\\rtf1\\ansi\\deff0 \\pard Text}", endHeaderBeforeText("{\\rtf1\\ansi\\deff0 Text}"));
+        assertEquals("{\\rtf1\\uc1\\pard \\u-30050?}", endHeaderBeforeText("{\\rtf1\\uc1\\u-30050?}"));
+        assertEquals("{\\rtf1{\\info{\\title \\} t}}\\pard \\'e9}", endHeaderBeforeText("{\\rtf1{\\info{\\title \\} t}}\\'e9}"));
+    }
+
+    @Test
+    public void test_rtfParserPassesTheRestOfALongDocument() throws IOException {
+        final String rtf = "{\\rtf1 " + "word ".repeat(30_000) + "}";
+
+        assertEquals("{\\rtf1 \\pard " + rtf.substring(7), endHeaderBeforeText(rtf));
+    }
+
+    private String endHeaderBeforeText(final String rtf) throws IOException {
+        try (InputStream in = NoFontTableRtfParser.endHeaderBeforeText(new ByteArrayInputStream(rtf.getBytes(StandardCharsets.US_ASCII)))) {
+            return new String(in.readAllBytes(), StandardCharsets.US_ASCII);
+        }
+    }
+
+    private ExtractData extractRtf(final String rtf) {
+        final Map<String, String> params = new HashMap<>();
+        params.put(ExtractData.RESOURCE_NAME_KEY, "test.rtf");
+        return tikaExtractor.getText(new ByteArrayInputStream(rtf.getBytes(StandardCharsets.US_ASCII)), params);
+    }
 }

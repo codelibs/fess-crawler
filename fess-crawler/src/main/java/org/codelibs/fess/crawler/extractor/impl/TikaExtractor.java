@@ -646,7 +646,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
             try {
                 final String resourceName = params == null ? null : params.get(ExtractData.RESOURCE_NAME_KEY);
                 final String contentType = params == null ? null : params.get(ExtractData.CONTENT_TYPE);
-                String contentEncoding = params == null ? null : params.get(ExtractData.CONTENT_ENCODING);
+                final String contentEncoding = params == null ? null : params.get(ExtractData.CONTENT_ENCODING);
                 final boolean normalizeText = params == null ? true : !Constants.FALSE.equalsIgnoreCase(params.get(NORMALIZE_TEXT));
                 final boolean stripHtmlTags = params != null && "true".equalsIgnoreCase(params.get(STRIP_HTML_TAGS));
                 final String password = getPassword(params);
@@ -669,7 +669,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                         parser.parse(in, new BodyContentHandler(writer), metadata, parseContext);
                     }
-                }, contentEncoding, normalizeText, resourceName);
+                }, normalizeText, resourceName);
                 if (StringUtil.isBlank(content)) {
                     // OCR is slow and has already run in the first parse, so the retries skip it.
                     final ParseContext retryParseContext = createParseContext(parser, params);
@@ -683,7 +683,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                             try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                                 parser.parse(in, new BodyContentHandler(writer), metadata2, retryParseContext);
                             }
-                        }, contentEncoding, normalizeText, resourceName);
+                        }, normalizeText, resourceName);
                     }
                     if (StringUtil.isBlank(content) && contentType != null) {
                         if (logger.isDebugEnabled()) {
@@ -694,7 +694,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                             try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                                 parser.parse(in, new BodyContentHandler(writer), metadata3, retryParseContext);
                             }
-                        }, contentEncoding, normalizeText, resourceName);
+                        }, normalizeText, resourceName);
                     }
 
                     if (StringUtil.isBlank(content)) {
@@ -717,10 +717,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                         if (logger.isDebugEnabled()) {
                             logger.debug("read the content as a text.");
                         }
-                        if (contentEncoding == null) {
-                            contentEncoding = Constants.UTF_8;
-                        }
-                        final String enc = contentEncoding;
+                        final String enc = contentEncoding == null ? Constants.UTF_8 : contentEncoding;
                         content = getContent(writer -> {
                             BufferedReader br = null;
                             try {
@@ -740,7 +737,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                             } finally {
                                 CloseableUtil.closeQuietly(br);
                             }
-                        }, contentEncoding, normalizeText, resourceName);
+                        }, normalizeText, resourceName);
                     }
                 }
                 // Strip HTML tags if explicitly requested via params
@@ -1202,31 +1199,27 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * Returns a content from a writer.
      *
      * @param out A content writer.
-     * @param encoding The declared charset of the source. It does not limit the characters of the content.
      * @param normalizeText If true, normalize a text.
      * @return a content.
      * @throws TikaException if a Tika exception occurs.
      */
-    protected String getContent(final ContentWriter out, final String encoding, final boolean normalizeText) throws TikaException {
-        return getContent(out, encoding, normalizeText, null);
+    protected String getContent(final ContentWriter out, final boolean normalizeText) throws TikaException {
+        return getContent(out, normalizeText, null);
     }
 
     /**
      * Returns a content from a writer.
      *
      * @param out A content writer.
-     * @param encoding The declared charset of the source. It does not limit the characters of the content.
      * @param normalizeText If true, normalize a text.
      * @param resourceName A resource name, for the log.
      * @return a content.
      * @throws TikaException if a Tika exception occurs.
      */
-    protected String getContent(final ContentWriter out, final String encoding, final boolean normalizeText, final String resourceName)
-            throws TikaException {
+    protected String getContent(final ContentWriter out, final boolean normalizeText, final String resourceName) throws TikaException {
         File tempFile = null;
         try (DeferredFileOutputStream dfos = new DeferredFileOutputStream(memorySize, "tika", ".tmp", SystemUtils.getJavaIoTmpDir())) {
-            // the text is already decoded, so it is buffered as UTF-8: the declared charset of the source may lack some of its
-            // characters (e.g. Shift_JIS lacks the ones of windows-31j that a text declared as Shift_JIS is decoded with)
+            // the text is already decoded, and UTF-8 keeps all of its characters
             final BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(dfos, StandardCharsets.UTF_8));
             final Utf8LimitWriter limitWriter = new Utf8LimitWriter(writer, maxTextBytes);
             try {

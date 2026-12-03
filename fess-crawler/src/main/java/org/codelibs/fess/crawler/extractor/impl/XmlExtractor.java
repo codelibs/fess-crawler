@@ -15,12 +15,19 @@
  */
 package org.codelibs.fess.crawler.extractor.impl;
 
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Extracts text content from XML documents.
  */
 public class XmlExtractor extends AbstractXmlExtractor {
+
+    /** Pattern for an attribute of a tag: its name and its value. */
+    private static final Pattern XML_ATTRIBUTE_PATTERN = Pattern.compile("\\s([^\\s=]+)=\"([^\"]*)\"");
+
+    /** Pattern for the end of an element that is immediately followed by the start of another one. */
+    private static final Pattern ADJACENT_ELEMENTS_PATTERN = Pattern.compile("(</[^<>]*>|<[^<>]*/>)(?=<[^/!?])");
 
     /**
      * Creates a new XmlExtractor instance.
@@ -58,6 +65,42 @@ public class XmlExtractor extends AbstractXmlExtractor {
     @Override
     protected Pattern getTagPattern() {
         return xmlTagPattern;
+    }
+
+    @Override
+    protected String extractString(final String content) {
+        // The text of a CDATA section is content. Left in place, its opening marker would be read as the start of a
+        // tag and the text up to the next '>' would be removed with it.
+        final String text = content.replace("<![CDATA[", " ").replace("]]>", " ");
+        // Only where one element ends and another starts is a space added: a tag within a line of text, such as an
+        // emphasis in an XHTML paragraph, can sit inside a word.
+        return super.extractString(ADJACENT_ELEMENTS_PATTERN.matcher(text).replaceAll("$1 "));
+    }
+
+    /**
+     * Returns the text that takes the place of a tag in the extracted content: the attribute values of the tag,
+     * surrounded by spaces. Namespace declarations, schema locations, the XML declaration and processing
+     * instructions are markup rather than text and are dropped.
+     * @param tag The tag.
+     * @return The replacement of the tag.
+     */
+    @Override
+    protected String replaceTag(final String tag) {
+        final StringBuilder buf = new StringBuilder(100);
+        if (!tag.startsWith("<?")) {
+            final Matcher matcher = XML_ATTRIBUTE_PATTERN.matcher(tag);
+            while (matcher.find()) {
+                if (!isNamespaceAttribute(matcher.group(1))) {
+                    buf.append(' ').append(matcher.group(2));
+                }
+            }
+        }
+        return buf.length() == 0 ? "" : buf.append(' ').toString();
+    }
+
+    private boolean isNamespaceAttribute(final String name) {
+        return "xmlns".equals(name) || name.startsWith("xmlns:") || "xsi:schemaLocation".equals(name)
+                || "xsi:noNamespaceSchemaLocation".equals(name);
     }
 
     /**

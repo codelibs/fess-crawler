@@ -197,8 +197,9 @@ public class XmlExtractorTest extends PlainTestCase {
         // the BOM bytes are now stripped before decoding.
         assertFalse(content.startsWith("﻿"));
         assertTrue(content.length() >= 0);
-        // The xmlns attribute value survives extractString's attribute extraction.
-        assertTrue(content.contains("http://www.example.com/hoge"));
+        assertTrue(content.contains("鈴木太郎"));
+        // A namespace declaration is markup, not text.
+        assertFalse(content.contains("http://www.example.com/hoge"));
     }
 
     @Test
@@ -209,8 +210,9 @@ public class XmlExtractorTest extends PlainTestCase {
         logger.info(content);
         assertFalse(content.startsWith("﻿"));
         assertTrue(content.length() >= 0);
-        // The xmlns attribute value survives extractString's attribute extraction.
-        assertTrue(content.contains("http://www.example.com/hoge"));
+        assertTrue(content.contains("鈴木太郎"));
+        // A namespace declaration is markup, not text.
+        assertFalse(content.contains("http://www.example.com/hoge"));
     }
 
     @Test
@@ -221,8 +223,9 @@ public class XmlExtractorTest extends PlainTestCase {
         logger.info(content);
         assertFalse(content.startsWith("﻿"));
         assertTrue(content.length() >= 0);
-        // The xmlns attribute value survives extractString's attribute extraction.
-        assertTrue(content.contains("http://www.example.com/hoge"));
+        assertTrue(content.contains("鈴木太郎"));
+        // A namespace declaration is markup, not text.
+        assertFalse(content.contains("http://www.example.com/hoge"));
     }
 
     @Test
@@ -291,5 +294,56 @@ public class XmlExtractorTest extends PlainTestCase {
         final String[] maxLen = extractData.getValues("maxTextLength");
         assertNotNull(maxLen);
         assertEquals("20", maxLen[0]);
+    }
+
+    @Test
+    public void test_getXml_adjacentElements_areSeparated() {
+        assertEquals("alphaword betaword", extract("<r><a>alphaword</a><b>betaword</b></r>"));
+    }
+
+    @Test
+    public void test_getXml_singleElementsInText_doNotSplitWords() {
+        assertEquals("重要事項と注意点", extract("<p><strong>重要</strong>事項と<em>注意</em>点</p>"));
+    }
+
+    // XML does not tell an inline element from any other one, so adjacent elements are separated even within a word
+    @Test
+    public void test_getXml_adjacentInlineElements_areSeparated() {
+        assertEquals("東 京", extract("<p><span>東</span><span>京</span></p>"));
+    }
+
+    @Test
+    public void test_getXml_emptyElementBeforeAnElement_separates() {
+        assertEquals("alphaword betaword", extract("<r>alphaword<sep/><b>betaword</b></r>"));
+    }
+
+    @Test
+    public void test_getXml_declarationAndProcessingInstructions_areNotContent() {
+        assertEquals("body", extract(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + "<?xml-stylesheet type=\"text/xsl\" href=\"style.xsl\"?><r>body</r>"));
+    }
+
+    @Test
+    public void test_getXml_namespaceDeclarations_areNotContent() {
+        assertEquals("A1 body",
+                extract("<h:r xmlns=\"http://www.example.com/default\"\n\txmlns:h=\"http://www.example.com/hoge\"\n"
+                        + "\txmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n"
+                        + "\txsi:schemaLocation=\"http://www.example.com/hoge hoge.xsd\" h:id=\"A1\">body</h:r>"));
+        assertEquals("body", extract("<r xsi:noNamespaceSchemaLocation=\"hoge.xsd\">body</r>"));
+    }
+
+    @Test
+    public void test_getXml_attributeValues_areContent() {
+        assertEquals("node text child text",
+                extract("<map version=\"\"><node TEXT=\"node text\"><node TEXT=\"child text\"/></node></map>"));
+    }
+
+    @Test
+    public void test_getXml_cdata_isContent() {
+        assertEquals("plainword markedup word", extract("<r><a><![CDATA[plainword]]></a><b><![CDATA[<p>markedup</p> word]]></b></r>"));
+    }
+
+    private String extract(final String xml) {
+        return xmlExtractor.getText(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), null).getContent();
     }
 }

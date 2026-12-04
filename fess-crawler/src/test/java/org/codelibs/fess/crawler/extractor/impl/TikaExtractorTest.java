@@ -23,15 +23,19 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.StringWriter;
 import java.io.UnsupportedEncodingException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -62,6 +66,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+
+import com.sun.net.httpserver.HttpServer;
 
 /**
  * @author shinsuke
@@ -1718,32 +1724,125 @@ public class TikaExtractorTest extends PlainTestCase {
         Assertions.assertTrue(content.contains("feedword feedtext linklesstitle linklesstext linkedtitle linkedtext"), content);
     }
 
-    // a feed is read without a document type declaration, as an external entity could read a file of the crawler
+    // The feed parser refuses a document type declaration, and the feed is then read as plain XML text, which declares and
+    // resolves nothing
     @Test
-    public void test_getText_rssDoctypeIsNotExpanded() throws IOException {
+    public void test_getText_rssDoctypeWithInternalEntity() {
+        final String feed = doctypeFeed("<!DOCTYPE rss [<!ENTITY x \"entityvalue\">]>", "&x; entitytitle");
+
+        for (final String resourceName : Arrays.asList("feed.rss", null)) {
+            final String content = extractFeed(feed, resourceName);
+
+            Assertions.assertTrue(content.contains("channelword http://example.com/ channeltext &x; entitytitle itemtext"), content);
+            Assertions.assertFalse(content.contains("entityvalue"), content);
+        }
+    }
+
+    @Test
+    public void test_getText_atomDoctypeWithInternalEntity() {
+        final String feed = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE feed [<!ENTITY x \"entityvalue\">]>"
+                + "<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>feedword</title><entry><title>&x; entrytitle</title>"
+                + "<summary>entrytext</summary></entry></feed>";
+
+        for (final String resourceName : Arrays.asList("feed.atom", null)) {
+            final String content = extractFeed(feed, resourceName);
+
+            Assertions.assertTrue(content.contains("feedword &x; entrytitle entrytext"), content);
+            Assertions.assertFalse(content.contains("entityvalue"), content);
+        }
+    }
+
+    // an external entity could read a file of the crawler
+    @Test
+    public void test_getText_rssDoctypeDoesNotReadFile() throws IOException {
         final Path secret = Files.createTempFile("feed-entity", ".txt");
         secret.toFile().deleteOnExit();
         Files.writeString(secret, "secretword");
-        final String feed = "<?xml version=\"1.0\"?><!DOCTYPE rss [<!ENTITY x SYSTEM \"" + secret.toUri() + "\">]>"
-                + "<rss version=\"2.0\"><channel><title>t</title><link>http://example.com/</link><description>d</description>"
-                + "<item><description>&x;</description></item></channel></rss>";
+        final String feed = doctypeFeed("<!DOCTYPE rss [<!ENTITY x SYSTEM \"" + secret.toUri() + "\">]>", "&x; entitytitle");
 
-        String content;
+        for (final String resourceName : Arrays.asList("feed.rss", null)) {
+            final String content = extractFeed(feed, resourceName);
+
+            Assertions.assertTrue(content.contains("entitytitle itemtext"), content);
+            Assertions.assertFalse(content.contains("secretword"), content);
+        }
+    }
+
+    // an external entity or an external subset could make the crawler send requests
+    @Test
+    public void test_getText_rssDoctypeSendsNoRequest() throws IOException {
+        final List<String> requests = new CopyOnWriteArrayList<>();
+        final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            requests.add(exchange.getRequestURI().getPath());
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
         try {
-            content = extractFeed(feed, "feed.rss");
-        } catch (final ExtractException e) {
-            content = "";
+            final String url = "http://" + server.getAddress().getAddress().getHostAddress() + ":" + server.getAddress().getPort();
+            for (final String doctype : List.of("<!DOCTYPE rss [<!ENTITY x SYSTEM \"" + url + "/general\">]>",
+                    "<!DOCTYPE rss [<!ENTITY % p SYSTEM \"" + url + "/parameter\"> %p;]>",
+                    "<!DOCTYPE rss SYSTEM \"" + url + "/system.dtd\">",
+                    "<!DOCTYPE rss PUBLIC \"-//Netscape Communications//DTD RSS 0.91//EN\" \"" + url + "/public.dtd\">")) {
+                final String reference = doctype.contains("ENTITY x") ? "&x; entitytitle" : "entitytitle";
+                for (final String resourceName : Arrays.asList("feed.rss", null)) {
+                    final String content = extractFeed(doctypeFeed(doctype, reference), resourceName);
+
+                    Assertions.assertTrue(content.contains("entitytitle itemtext"), content);
+                }
+            }
+        } finally {
+            server.stop(0);
         }
 
-        Assertions.assertFalse(content.contains("secretword"), content);
+        Assertions.assertEquals(List.of(), requests);
+    }
+
+    // nested entities ("billion laughs") and a long entity that is referenced many times are not expanded
+    @Test
+    public void test_getText_rssDoctypeEntitiesAreNotExpanded() {
+        final StringBuilder doctype = new StringBuilder("<!DOCTYPE rss [<!ENTITY a0 \"laugh\">");
+        for (int i = 1; i <= 12; i++) {
+            doctype.append("<!ENTITY a").append(i).append(" \"").append(("&a" + (i - 1) + ";").repeat(10)).append("\">");
+        }
+        doctype.append("<!ENTITY big \"").append("laugh".repeat(10_000)).append("\">]>");
+        final String feed = doctypeFeed(doctype.toString(), "&a12; " + "&big;".repeat(10_000) + " entitytitle");
+
+        final String content = Assertions.assertTimeoutPreemptively(Duration.ofSeconds(30), () -> extractFeed(feed, "feed.rss"));
+
+        Assertions.assertTrue(content.contains("entitytitle itemtext"), content);
+        Assertions.assertTrue(content.length() < feed.length(), "length: " + content.length());
+        Assertions.assertFalse(content.contains("laugh"), "an entity is expanded");
+    }
+
+    // an entity of HTML is not defined in XML, so the feed parser refuses the document
+    @Test
+    public void test_getText_malformedFeed() {
+        final String content = extractFeed(doctypeFeed("", "html&nbsp;entity"), "feed.rss");
+
+        Assertions.assertTrue(content.contains("channeltext html\u00a0entity itemtext"), content);
+    }
+
+    private String doctypeFeed(final String doctype, final String itemTitle) {
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + doctype + "<rss version=\"2.0\"><channel><title>channelword</title>"
+                + "<link>http://example.com/</link><description>channeltext</description><item><title>" + itemTitle
+                + "</title><description>itemtext</description></item></channel></rss>";
     }
 
     private String extractFeed(final String feed, final String resourceName) {
+        final StandardCrawlerContainer container = new StandardCrawlerContainer();
+        container.singleton("mimeTypeHelper", MimeTypeHelperImpl.class)
+                .singleton("tikaExtractor", TikaExtractor.class)
+                .singleton("xmlExtractor", XmlExtractor.class);
+        final TikaExtractor extractor = container.getComponent("tikaExtractor");
         final Map<String, String> params = new HashMap<>();
-        params.put(ExtractData.RESOURCE_NAME_KEY, resourceName);
-        return tikaExtractor.getText(new ByteArrayInputStream(feed.getBytes(StandardCharsets.UTF_8)), params)
+        if (resourceName != null) {
+            params.put(ExtractData.RESOURCE_NAME_KEY, resourceName);
+        }
+        return extractor.getText(new ByteArrayInputStream(feed.getBytes(StandardCharsets.UTF_8)), params)
                 .getContent()
-                .replaceAll("\\s+", " ");
+                .replaceAll("[ \\t\\r\\n]+", " ");
     }
 
     // Tika drops the text that precedes the first paragraph control word of a document without a font table

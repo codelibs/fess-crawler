@@ -33,6 +33,7 @@ import com.rometools.rome.feed.synd.SyndContent;
 import com.rometools.rome.feed.synd.SyndEntry;
 import com.rometools.rome.feed.synd.SyndFeed;
 import com.rometools.rome.io.FeedException;
+import com.rometools.rome.io.ParsingFeedException;
 import com.rometools.rome.io.SyndFeedInput;
 
 /**
@@ -42,6 +43,11 @@ import com.rometools.rome.io.SyndFeedInput;
  * lost, although neither format requires every entry to have one (an RSS 2.0 item needs only a title or a
  * description). This parser writes the same output as {@link FeedParser}, and writes the entries without a link as
  * well, without the anchor. Register it in place of {@link FeedParser}.
+ * </p>
+ * <p>
+ * A document type declaration is refused, so that no entity or external subset is resolved. A document that cannot be
+ * parsed as a feed is reported with a {@link SAXException} as the cause, for which {@link TikaExtractor} reads the
+ * document as plain XML text.
  * </p>
  */
 public class AllEntriesFeedParser extends FeedParser {
@@ -82,6 +88,9 @@ public class AllEntriesFeedParser extends FeedParser {
             }
             xhtml.endElement("ul");
             xhtml.endDocument();
+        } catch (final ParsingFeedException e) {
+            // TikaExtractor reads the document as plain XML text only if the cause is a SAXException
+            throw new TikaException("RSS parse error", new SAXException("Invalid feed", e));
         } catch (final FeedException e) {
             throw new TikaException("RSS parse error", e);
         } finally {

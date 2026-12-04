@@ -127,7 +127,8 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
     protected abstract Pattern getEncodingPattern();
 
     /**
-     * Returns the pattern used to identify tags in the content.
+     * Returns the pattern used to identify tags in the content. A tag ends with {@code >}, and the content after the
+     * last {@code >} is not searched.
      * @return The tag pattern.
      */
     protected abstract Pattern getTagPattern();
@@ -285,6 +286,9 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
             input = input.replace("<!--", "").replace("-->", "");
         }
         final Matcher matcher = getTagPattern().matcher(input);
+        // A tag ends with '>', so the search stops at the last one. Beyond it, every '<' would be tried against all of the
+        // remaining input, which takes quadratic time.
+        matcher.region(0, input.lastIndexOf('>') + 1);
         final StringBuilder sb = new StringBuilder();
         while (matcher.find()) {
             matcher.appendReplacement(sb, replaceTag(matcher.group()).replace("\\", "\\\\").replace("$", "\\$"));

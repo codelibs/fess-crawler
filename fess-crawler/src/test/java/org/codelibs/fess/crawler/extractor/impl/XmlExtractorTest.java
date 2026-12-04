@@ -19,6 +19,7 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -28,6 +29,7 @@ import org.codelibs.fess.crawler.container.StandardCrawlerContainer;
 import org.codelibs.fess.crawler.entity.ExtractData;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.dbflute.utflute.core.PlainTestCase;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
@@ -341,6 +343,33 @@ public class XmlExtractorTest extends PlainTestCase {
     @Test
     public void test_getXml_cdata_isContent() {
         assertEquals("plainword markedup word", extract("<r><a><![CDATA[plainword]]></a><b><![CDATA[<p>markedup</p> word]]></b></r>"));
+    }
+
+    // a '<' that no '>' follows does not start a tag, and many of them must not make the extraction slow
+    @Test
+    public void test_getXml_manyUnclosedTags() {
+        final String unclosed = "<".repeat(200_000);
+
+        final String content =
+                Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10), () -> extract("<r><a>alphaword</a></r>" + unclosed));
+
+        assertEquals("alphaword " + unclosed, content);
+    }
+
+    @Test
+    public void test_getXml_unclosedTag_isContent() {
+        assertEquals("<r alphaword", extract("<r alphaword"));
+        assertEquals("alphaword <b betaword", extract("<r>alphaword</r> <b betaword"));
+        assertEquals("alphaword <> betaword <<", extract("<r>alphaword <> <<x> betaword</r> <<"));
+    }
+
+    // the current output for a '>' within markup, kept so that a change of the tag search cannot alter it unnoticed; the
+    // markup left over from the attribute is not an intended result
+    @Test
+    public void test_getXml_greaterThanInMarkup() {
+        assertEquals("y\">body", extract("<r a=\"x>y\">body</r>"));
+        assertEquals("note > text body", extract("<r><!-- note > text --><a>body</a></r>"));
+        assertEquals("1 > 0 body", extract("<r><a><![CDATA[1 > 0]]></a><b>body</b></r>"));
     }
 
     private String extract(final String xml) {

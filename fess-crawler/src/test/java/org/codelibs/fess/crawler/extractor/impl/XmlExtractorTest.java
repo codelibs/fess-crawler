@@ -19,6 +19,7 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -28,6 +29,7 @@ import org.codelibs.fess.crawler.container.StandardCrawlerContainer;
 import org.codelibs.fess.crawler.entity.ExtractData;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.dbflute.utflute.core.PlainTestCase;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
@@ -67,6 +69,19 @@ public class XmlExtractorTest extends PlainTestCase {
         assertTrue(content.contains("テスト"));
         assertFalse(content.contains("コメント"));
         xmlExtractor.setIgnoreCommentTag(false);
+    }
+
+    // a "<!--" that no "-->" closes does not start a comment, and many of them must not make the removal of comments slow
+    @Test
+    public void test_getXml_ignoreCommentTag_manyUnclosedComments() {
+        xmlExtractor.setIgnoreCommentTag(true);
+        // the '>' at the end makes all of it a single tag, so the time spent is that of the removal of comments
+        final String unclosed = "<!-- ".repeat(200_000) + ">";
+
+        final String content = Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> extract("<!-- one --><r><a>alphaword</a></r><!-- two -->" + unclosed));
+
+        assertEquals("alphaword", content);
     }
 
     @Test

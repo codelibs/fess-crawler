@@ -71,9 +71,6 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
     /** Precompiled pattern for collapsing CR/LF characters in {@link #extractString(String)}. */
     private static final Pattern NEWLINE_PATTERN = Pattern.compile("[\\r\\n]");
 
-    /** Precompiled pattern for stripping HTML comment tags in {@link #extractString(String)} (used when {@code ignoreCommentTag} is true). */
-    private static final Pattern COMMENT_TAG_PATTERN = Pattern.compile("<!--[^>]+-->");
-
     /** Precompiled pattern for matching a tag's attribute value in {@link #extractString(String)}. */
     private static final Pattern ATTR_PATTERN = Pattern.compile("\\s[^ ]+=\"([^\"]*)\"");
 
@@ -280,7 +277,7 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
     protected String extractString(final String content) {
         String input = NEWLINE_PATTERN.matcher(content).replaceAll(" ");
         if (ignoreCommentTag) {
-            input = COMMENT_TAG_PATTERN.matcher(input).replaceAll("");
+            input = removeComments(input);
         } else {
             input = input.replace("<!--", "").replace("-->", "");
         }
@@ -306,6 +303,31 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
             buf.append(attrMatcher.group(1)).append(' ');
         }
         return buf.toString();
+    }
+
+    /**
+     * Removes what the pattern {@code <!--[^>]+-->} matches: the comments that have some text and no {@code >} within.
+     * The pattern itself reads, for each {@code <!--} that is not closed, up to the next {@code >}, which takes quadratic
+     * time for many of them.
+     */
+    private static String removeComments(final String input) {
+        final StringBuilder sb = new StringBuilder(input.length());
+        int copied = 0;
+        int start = input.indexOf("<!--");
+        while (start >= 0) {
+            final int end = input.indexOf('>', start + 4);
+            if (end < 0) {
+                break;
+            }
+            // Only this '>' can close the comment. If it does not, it does not close any later "<!--" before it either,
+            // so the search goes on after it.
+            if (end - start >= 7 && input.startsWith("--", end - 2)) {
+                sb.append(input, copied, start);
+                copied = end + 1;
+            }
+            start = input.indexOf("<!--", end + 1);
+        }
+        return sb.append(input, copied, input.length()).toString();
     }
 
     /**

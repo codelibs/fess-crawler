@@ -385,6 +385,43 @@ public class XmlExtractorTest extends PlainTestCase {
         assertEquals("1 > 0 body", extract("<r><a><![CDATA[1 > 0]]></a><b>body</b></r>"));
     }
 
+    // the declarations of an internal subset would be read as tags, which left the closing "]>" in the content
+    @Test
+    public void test_getXml_doctypeInternalSubset_isNotContent() {
+        assertEquals("c textword &x; a]>b", extract("<?xml version=\"1.0\"?>\n<!-- c -->\n<!DOCTYPE r [\n<!ELEMENT r (#PCDATA)>\n"
+                + "<!ENTITY x \"entityvalue\">\n] >\n<r>textword &x; a]>b</r>"));
+    }
+
+    // a "]>" in a literal, a comment or a processing instruction does not end the subset, and neither does a quotation
+    // mark that is written as a character reference end a literal
+    @Test
+    public void test_getXml_doctypeInternalSubset_delimitersInLiteralsAndComments() {
+        assertEquals("textword",
+                extract("<!DOCTYPE r SYSTEM \"r[1]>.dtd\" [<!-- it's ]> --><?pi ]> \" ?><!ENTITY a \"]>\"><!ENTITY b '\"]>'>"
+                        + "<!ENTITY c \"&#34;]>\"><!ENTITY d '&#39;]>'><!ENTITY e \"&quot;]&gt;\"><!ENTITY % p \"\"> %p;]>"
+                        + "<r>textword</r>"));
+    }
+
+    // content is only removed when an internal subset of the prolog is read to its end
+    @Test
+    public void test_getXml_doctypeWithoutCompleteInternalSubset_keepsText() {
+        final String body = "<r><![CDATA[titleword]]> a]>b</r>";
+        assertEquals("titleword a]>b", extract("<!DOCTYPE r SYSTEM \"r[1].dtd\">" + body));
+        assertEquals("titleword a]>b", extract("<!DOCTYPE r>" + body));
+        assertEquals("titleword a]>b", extract("<!DOCTYPE r [ <!ELEMENT r ANY>" + body));
+        assertEquals("titleword a]>b", extract("<!DOCTYPE r [ " + body));
+        assertEquals("titleword a]>b", extract("<!-- <!DOCTYPE x [ -->" + body));
+        assertEquals("word titleword a]>b", extract("<r><![CDATA[<!DOCTYPE x [ ]> word]]></r>" + body));
+    }
+
+    @Test
+    public void test_getXml_doctypeInternalSubset_large() {
+        final String xml = "<!---->".repeat(100_000) + "<!DOCTYPE r [" + "<!ENTITY x \"]>\"><!-- ]> -->".repeat(100_000)
+                + " ".repeat(200_000) + "]" + " ".repeat(200_000) + "><r>textword</r>";
+
+        assertEquals("textword", Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10), () -> extract(xml)));
+    }
+
     private String extract(final String xml) {
         return xmlExtractor.getText(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), null).getContent();
     }

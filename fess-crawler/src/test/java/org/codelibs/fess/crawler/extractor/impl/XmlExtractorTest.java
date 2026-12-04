@@ -71,6 +71,19 @@ public class XmlExtractorTest extends PlainTestCase {
         xmlExtractor.setIgnoreCommentTag(false);
     }
 
+    // a "<!--" that no "-->" closes does not start a comment, and many of them must not make the removal of comments slow
+    @Test
+    public void test_getXml_ignoreCommentTag_manyUnclosedComments() {
+        xmlExtractor.setIgnoreCommentTag(true);
+        // the '>' at the end makes all of it a single tag, so the time spent is that of the removal of comments
+        final String unclosed = "<!-- ".repeat(200_000) + ">";
+
+        final String content = Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> extract("<!-- one --><r><a>alphaword</a></r><!-- two -->" + unclosed));
+
+        assertEquals("alphaword", content);
+    }
+
     @Test
     public void test_getXml_sjis() {
         final InputStream in = ResourceUtil.getResourceAsStream("extractor/test_sjis.xml");

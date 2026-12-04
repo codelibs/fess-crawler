@@ -1735,6 +1735,7 @@ public class TikaExtractorTest extends PlainTestCase {
 
             Assertions.assertTrue(content.contains("channelword http://example.com/ channeltext &x; entitytitle itemtext"), content);
             Assertions.assertFalse(content.contains("entityvalue"), content);
+            Assertions.assertFalse(content.contains("]>"), content);
         }
     }
 

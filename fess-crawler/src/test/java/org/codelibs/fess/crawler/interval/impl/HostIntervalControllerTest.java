@@ -15,6 +15,7 @@
  */
 package org.codelibs.fess.crawler.interval.impl;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +33,9 @@ import org.codelibs.fess.crawler.entity.HostState.RobotsTxtStatus;
 import org.codelibs.fess.crawler.entity.RobotsTxt;
 import org.codelibs.fess.crawler.entity.UrlQueue;
 import org.codelibs.fess.crawler.entity.UrlQueueImpl;
+import org.codelibs.fess.crawler.helper.RobotsTxtHelper;
+import org.codelibs.fess.crawler.helper.RobotsTxtPolicy;
+import org.codelibs.fess.crawler.helper.RobotsTxtResponse;
 import org.codelibs.fess.crawler.interval.IntervalController;
 import org.codelibs.fess.crawler.util.CrawlingParameterUtil;
 import org.junit.jupiter.api.Test;
@@ -577,5 +581,35 @@ public class HostIntervalControllerTest extends PlainTestCase {
         controller.delayMillisBeforeProcessing = 0L;
         controller.delayBeforeProcessing();
         assertTrue(context.getHostStateMap().isEmpty());
+    }
+
+    /**
+     * The first URL of an origin is let through before robots.txt is known, and the client may need a while to start
+     * before it requests robots.txt and the page. The interval robots.txt asks for has to hold between that page and the next one.
+     */
+    @Test
+    public void test_delayBeforeProcessing_firstIntervalCountsFromRobotsTxtFetch() throws InterruptedException {
+        for (final String record : new String[] { "Request-rate: 1/1", "Crawl-delay: 1" }) {
+            final String url = "http://firstinterval.example.com/a";
+            final CrawlerContext context = new CrawlerContext();
+            CrawlingParameterUtil.setCrawlerContext(context);
+            final UrlQueue<?> q = new UrlQueueImpl<>();
+            q.setUrl(url);
+            CrawlingParameterUtil.setUrlQueue(q);
+            final HostIntervalController controller = new HostIntervalController();
+            controller.delayMillisBeforeProcessing = 0L;
+
+            controller.delayBeforeProcessing();
+            Thread.sleep(600L); // the client starts
+            new RobotsTxtHelper().checkRobotsTxt(context, url, "test",
+                    robotsTxtUrl -> new RobotsTxtResponse(200, null, null,
+                            ("User-agent: *\n" + record + "\n").getBytes(StandardCharsets.UTF_8), null),
+                    new RobotsTxtPolicy(true, true, false, 3));
+            final long firstPage = System.nanoTime();
+            controller.delayBeforeProcessing();
+            final long interval = (System.nanoTime() - firstPage) / 1000000;
+
+            org.junit.jupiter.api.Assertions.assertTrue(interval >= 900L, record + ": " + interval + "ms");
+        }
     }
 }

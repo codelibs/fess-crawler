@@ -461,7 +461,11 @@ public class RobotsTxtHelper {
             if (status == null || status == RobotsTxtStatus.UNAVAILABLE) {
                 final String origin = HostState.toOrigin(url);
                 final Unavailable unavailable = resolveRobotsTxt(context, origin, userAgent, fetcher, policy, hostState);
-                if (unavailable != null) {
+                if (unavailable == null) {
+                    // this was an access to the origin too, and the interval was not known when the caller was let through:
+                    // count it from here, not from before the client started and requested robots.txt
+                    hostState.setLastAccessTime(SystemUtil.currentTimeMillis());
+                } else {
                     if (isInterruptedFetch(unavailable.cause())) {
                         // not a failure of the site: keep the state as it was and let the URL be re-queued
                         if (unavailable.cause() instanceof InterruptedException) {

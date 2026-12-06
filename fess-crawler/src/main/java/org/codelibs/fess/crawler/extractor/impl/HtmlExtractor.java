@@ -30,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -53,6 +54,7 @@ import org.codelibs.fess.crawler.util.XPathAPI;
 import org.codelibs.nekohtml.parsers.DOMParser;
 import org.w3c.dom.DOMException;
 import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
@@ -112,6 +114,12 @@ public class HtmlExtractor extends AbstractXmlExtractor {
 
     /** Elements whose content is not text of the page. */
     private static final Set<String> NON_TEXT_ELEMENTS = Set.of("SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE");
+
+    /**
+     * Property of the HTML parser which selects the elements whose content has to stay inside them below its depth
+     * limit. It is given by name because NekoHTML versions without a depth limit accept and ignore it.
+     */
+    private static final String PRESERVE_FILTER_PROPERTY = "http://cyberneko.org/html/properties/max-element-depth/preserve-filter";
 
     /** Elements that sit within a line of text, so that their text can be a part of a word. */
     private static final Set<String> INLINE_ELEMENTS = Set.of("A", "ABBR", "ACRONYM", "B", "BDI", "BDO", "BIG", "CITE", "CODE", "DATA",
@@ -933,6 +941,10 @@ public class HtmlExtractor extends AbstractXmlExtractor {
             for (final Map.Entry<String, String> entry : propertyMap.entrySet()) {
                 parser.setProperty(entry.getKey(), entry.getValue());
             }
+
+            // what is left out of the text has to stay in its element, also where the parser limits the depth
+            parser.setProperty(PRESERVE_FILTER_PROPERTY,
+                    (Predicate<Element>) element -> NON_TEXT_ELEMENTS.contains(element.getTagName().toUpperCase(Locale.ROOT)));
 
             return parser;
         } catch (final Exception e) {

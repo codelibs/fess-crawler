@@ -1405,4 +1405,16 @@ public class HtmlExtractorTest extends PlainTestCase {
         assertEquals("text", data.getContent().trim());
         assertEquals("Article", data.getValues(HtmlExtractor.JSONLD_TYPE_KEY)[0]);
     }
+
+    @Test
+    public void test_getText_nonTextElementsBeyondParserDepthLimit() {
+        final String html = "<html><body>" + "<div>".repeat(1500) //
+                + "before<noscript><div><p>noscriptword</p></div>noscripttail</noscript>" //
+                + "<template><div><span>templateword</span></div>templatetail</template>" //
+                + "<script>scriptword</script>after" + "</div>".repeat(1500) + "</body></html>";
+
+        final ExtractData extractData = newExtractor().getText(toStream(html), null);
+
+        Assertions.assertEquals("before after", extractData.getContent().replaceAll("\\s+", " ").trim());
+    }
 }

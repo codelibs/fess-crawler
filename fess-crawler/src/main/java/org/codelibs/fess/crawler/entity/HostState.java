@@ -208,7 +208,18 @@ public class HostState {
      * @param url the URL
      * @return true if the URL may be crawled; always true while robots.txt is unresolved, allow-all or unavailable
      */
-    public synchronized boolean isAllowedByRobotsTxt(final String url) {
+    public boolean isAllowedByRobotsTxt(final String url) {
+        return isAllowedByRobotsTxt(url, false);
+    }
+
+    /**
+     * Checks a URL against the resolved robots.txt, optionally matching the paths of its rules without regard to case.
+     *
+     * @param url the URL
+     * @param ignoreCase true to match the paths of the rules without regard to case
+     * @return true if the URL may be crawled; always true while robots.txt is unresolved, allow-all or unavailable
+     */
+    public synchronized boolean isAllowedByRobotsTxt(final String url, final boolean ignoreCase) {
         if (robotsTxtStatus == null || robotsTxtStatus == RobotsTxtStatus.ALLOW_ALL || robotsTxtStatus == RobotsTxtStatus.UNAVAILABLE) {
             return true;
         }
@@ -219,7 +230,7 @@ public class HostState {
             return true;
         }
         final String pathAndQuery = toPathAndQuery(url);
-        return pathAndQuery == null || directive.allows(pathAndQuery);
+        return pathAndQuery == null || directive.allows(pathAndQuery, ignoreCase);
     }
 
     /**

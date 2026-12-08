@@ -1419,4 +1419,19 @@ public class CrawlerThreadTest extends PlainTestCase {
         assertEquals(Float.valueOf(2.0f), Float.valueOf(sent.getWeight()));
         assertEquals("\"v1\"", sent.getHeaders().get("If-None-Match"));
     }
+
+    @Test
+    public void test_isDisallowedByRobotsTxt_ignoreCase() {
+        final RobotsTxt.Directive directive = new RobotsTxt.Directive("*");
+        directive.addDisallow("/Private/");
+        crawlerContext.getHostState("http://example.com/").setRobotsTxt(HostState.RobotsTxtStatus.PARSED, directive, 0L);
+
+        assertFalse(crawlerThread.isDisallowedByRobotsTxt("http://example.com/private/x"));
+        assertTrue(crawlerThread.isDisallowedByRobotsTxt("http://example.com/Private/x"));
+
+        crawlerContext.setRobotsTxtIgnoreCase(true);
+        assertTrue(crawlerThread.isDisallowedByRobotsTxt("http://example.com/private/x"));
+        assertTrue(crawlerThread.isDisallowedByRobotsTxt("http://example.com/Private/x"));
+        assertFalse(crawlerThread.isDisallowedByRobotsTxt("http://example.com/public/x"));
+    }
 }

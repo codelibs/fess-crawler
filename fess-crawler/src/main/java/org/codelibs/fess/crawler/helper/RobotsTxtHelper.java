@@ -505,7 +505,7 @@ public class RobotsTxtHelper {
             }
         }
 
-        if (!hostState.isAllowedByRobotsTxt(url)) {
+        if (!hostState.isAllowedByRobotsTxt(url, context.isRobotsTxtIgnoreCase())) {
             throw new RobotsTxtDisallowedException(url);
         }
         if (hostState.isOutsideVisitTime()) {

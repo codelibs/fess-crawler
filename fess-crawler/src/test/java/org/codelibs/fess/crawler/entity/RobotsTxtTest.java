@@ -611,4 +611,18 @@ public class RobotsTxtTest extends PlainTestCase {
         assertTrue(new RobotsTxt.RequestRate(5000L).isActive(day + 12 * 3600_000L + 7 * 86400_000L));
         assertTrue(window.isActive(day + 22 * 3600_000L + 7 * 86400_000L));
     }
+
+    @Test
+    public void test_pathPatternIgnoreCase() {
+        final RobotsTxt.PathPattern pattern = new RobotsTxt.PathPattern("/Fish*.HTML$");
+        assertTrue(pattern.matches("/Fish/a.HTML"));
+        assertFalse(pattern.matches("/fish/a.html"));
+        assertTrue(pattern.matches("/fish/a.html", true));
+        assertFalse(pattern.matches("/fish/a.html/b", true));
+
+        final RobotsTxt.PathPattern encoded = new RobotsTxt.PathPattern("/%41bc");
+        assertTrue(encoded.matches("/Abc", false));
+        assertTrue(encoded.matches("/abc", true));
+        assertFalse(encoded.matches("/abc", false));
+    }
 }

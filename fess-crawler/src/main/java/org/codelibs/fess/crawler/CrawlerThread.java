@@ -602,7 +602,7 @@ public class CrawlerThread implements Runnable {
      */
     protected boolean isDisallowedByRobotsTxt(final String url) {
         final HostState hostState = crawlerContext.peekHostState(url);
-        return hostState != null && !hostState.isAllowedByRobotsTxt(url);
+        return hostState != null && !hostState.isAllowedByRobotsTxt(url, crawlerContext.isRobotsTxtIgnoreCase());
     }
 
     /**

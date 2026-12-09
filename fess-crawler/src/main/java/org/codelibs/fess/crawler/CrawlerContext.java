@@ -121,6 +121,12 @@ public class CrawlerContext {
      */
     protected Set<String> robotsTxtFailureReportedSet = Collections.synchronizedSet(new LruHashSet<>(10000));
 
+    /**
+     * Whether the paths of the rules of robots.txt are matched without regard to case. RFC 9309 matches them
+     * case-sensitively; this is for a crawl of a server that does not distinguish the case of a path.
+     */
+    protected volatile boolean robotsTxtIgnoreCase = false;
+
     /** The upper limit of the robots.txt Crawl-delay in milliseconds. */
     protected long maxCrawlDelayMillis = 60000L;
 
@@ -426,6 +432,24 @@ public class CrawlerContext {
      */
     public void setMaxBackoffMillis(final long maxBackoffMillis) {
         this.maxBackoffMillis = maxBackoffMillis;
+    }
+
+    /**
+     * Returns whether the paths of the rules of robots.txt are matched without regard to case.
+     *
+     * @return true if they are matched without regard to case; false (case-sensitive, as RFC 9309) by default
+     */
+    public boolean isRobotsTxtIgnoreCase() {
+        return robotsTxtIgnoreCase;
+    }
+
+    /**
+     * Sets whether the paths of the rules of robots.txt are matched without regard to case.
+     *
+     * @param robotsTxtIgnoreCase true to match them without regard to case
+     */
+    public void setRobotsTxtIgnoreCase(final boolean robotsTxtIgnoreCase) {
+        this.robotsTxtIgnoreCase = robotsTxtIgnoreCase;
     }
 
     /**

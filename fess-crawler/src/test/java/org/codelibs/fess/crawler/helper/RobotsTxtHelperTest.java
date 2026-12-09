@@ -1437,4 +1437,20 @@ public class RobotsTxtHelperTest extends PlainTestCase {
         assertEquals(0L, RobotsTxtHelper.parseRetryAfter(null, now));
         assertEquals(Long.MAX_VALUE, RobotsTxtHelper.parseRetryAfter("99999999999999999999", now));
     }
+
+    @Test
+    public void testCheckRobotsTxt_ignoreCase() {
+        final ScriptedFetcher fetcher =
+                new ScriptedFetcher().on("http://example.com/robots.txt", ok("User-agent: *\nDisallow: /Private/\n"));
+
+        final CrawlerContext caseSensitive = new CrawlerContext();
+        assertAllowed(caseSensitive, "http://example.com/private/x", fetcher, POLICY);
+        assertDisallowed(caseSensitive, "http://example.com/Private/x", fetcher, POLICY);
+
+        final CrawlerContext ignoreCase = new CrawlerContext();
+        ignoreCase.setRobotsTxtIgnoreCase(true);
+        assertDisallowed(ignoreCase, "http://example.com/private/x", fetcher, POLICY);
+        assertDisallowed(ignoreCase, "http://example.com/Private/x", fetcher, POLICY);
+        assertAllowed(ignoreCase, "http://example.com/public/x", fetcher, POLICY);
+    }
 }

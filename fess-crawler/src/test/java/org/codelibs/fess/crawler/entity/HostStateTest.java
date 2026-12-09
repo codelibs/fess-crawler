@@ -222,4 +222,23 @@ public class HostStateTest extends PlainTestCase {
         assertFalse(state.markCrawlDelayCapLogged());
         assertTrue(new HostState().markCrawlDelayCapLogged());
     }
+
+    @Test
+    public void test_isAllowedByRobotsTxt_ignoreCase() {
+        final HostState state = new HostState();
+        final RobotsTxt.Directive directive = new RobotsTxt.Directive("*");
+        directive.addDisallow("/Private/");
+        directive.addAllow("/Private/Open");
+        state.setRobotsTxt(RobotsTxtStatus.PARSED, directive, 0L);
+
+        // RFC 9309: the paths are case-sensitive
+        assertFalse(state.isAllowedByRobotsTxt("http://h/Private/a"));
+        assertTrue(state.isAllowedByRobotsTxt("http://h/private/a"));
+        assertTrue(state.isAllowedByRobotsTxt("http://h/private/a", false));
+
+        assertFalse(state.isAllowedByRobotsTxt("http://h/private/a", true));
+        assertFalse(state.isAllowedByRobotsTxt("http://h/PRIVATE/a", true));
+        assertTrue(state.isAllowedByRobotsTxt("http://h/private/open", true));
+        assertTrue(state.isAllowedByRobotsTxt("http://h/public/a", true));
+    }
 }

@@ -240,6 +240,12 @@ public class RobotsTxt {
         /** The compiled pattern for matching with unreserved percent-encoding decoded (null if same as regexPattern). */
         private final Pattern decodedRegexPattern;
 
+        /** The same as {@link #regexPattern}, matching without regard to case. */
+        private final Pattern regexPatternIgnoreCase;
+
+        /** The same as {@link #decodedRegexPattern}, matching without regard to case. */
+        private final Pattern decodedRegexPatternIgnoreCase;
+
         /** The priority length used for sorting (patterns without wildcards are prioritized by length). */
         private final int priorityLength;
 
@@ -249,10 +255,13 @@ public class RobotsTxt {
          */
         public PathPattern(final String pattern) {
             this.pattern = pattern;
-            this.regexPattern = compilePattern(pattern);
+            this.regexPattern = compilePattern(pattern, 0);
+            this.regexPatternIgnoreCase = compilePattern(pattern, Pattern.CASE_INSENSITIVE);
             // Decode only unreserved percent-encoded characters per RFC 9309
             final String decodedPattern = decodeUnreservedPercent(pattern);
-            this.decodedRegexPattern = decodedPattern.equals(pattern) ? null : compilePattern(decodedPattern);
+            final boolean decoded = !decodedPattern.equals(pattern);
+            this.decodedRegexPattern = decoded ? compilePattern(decodedPattern, 0) : null;
+            this.decodedRegexPatternIgnoreCase = decoded ? compilePattern(decodedPattern, Pattern.CASE_INSENSITIVE) : null;
             this.priorityLength = calculatePriorityLength(pattern);
         }
 
@@ -264,9 +273,10 @@ public class RobotsTxt {
          * - All other characters are matched literally
          *
          * @param pattern the robots.txt path pattern
+         * @param flags the flags of {@link Pattern#compile(String, int)}
          * @return the compiled Pattern object
          */
-        private static Pattern compilePattern(final String pattern) {
+        private static Pattern compilePattern(final String pattern, final int flags) {
             final StringBuilder regex = new StringBuilder();
             regex.append("^"); // Match from the start
 
@@ -298,7 +308,7 @@ public class RobotsTxt {
                 // No need to add anything - the pattern naturally continues
             }
 
-            return Pattern.compile(regex.toString());
+            return Pattern.compile(regex.toString(), flags);
         }
 
         /**
@@ -321,25 +331,38 @@ public class RobotsTxt {
          * @return true if the path matches, false otherwise
          */
         public boolean matches(final String path) {
+            return matches(path, false);
+        }
+
+        /**
+         * Checks if the given path matches this pattern, optionally without regard to case. RFC 9309 matches paths
+         * case-sensitively; ignoring case is for a server that does not distinguish the case of a path.
+         * @param path the path to check
+         * @param ignoreCase true to match without regard to case
+         * @return true if the path matches, false otherwise
+         */
+        public boolean matches(final String path, final boolean ignoreCase) {
+            final Pattern regex = ignoreCase ? regexPatternIgnoreCase : regexPattern;
+            final Pattern decodedRegex = ignoreCase ? decodedRegexPatternIgnoreCase : decodedRegexPattern;
             // Normalize percent-encoding case in path (e.g., %2f -> %2F)
             final String normalizedPath = normalizePercentEncoding(path);
-            if (regexPattern.matcher(normalizedPath).find()) {
+            if (regex.matcher(normalizedPath).find()) {
                 return true;
             }
             // Try matching with unreserved-decoded path per RFC 9309
             final String decodedPath = decodeUnreservedPercent(normalizedPath);
             if (!decodedPath.equals(normalizedPath)) {
-                if (regexPattern.matcher(decodedPath).find()) {
+                if (regex.matcher(decodedPath).find()) {
                     return true;
                 }
             }
             // Try matching with decoded pattern against both normalized and decoded path
-            if (decodedRegexPattern != null) {
-                if (decodedRegexPattern.matcher(normalizedPath).find()) {
+            if (decodedRegex != null) {
+                if (decodedRegex.matcher(normalizedPath).find()) {
                     return true;
                 }
                 if (!decodedPath.equals(normalizedPath)) {
-                    return decodedRegexPattern.matcher(decodedPath).find();
+                    return decodedRegex.matcher(decodedPath).find();
                 }
             }
             return false;
@@ -702,12 +725,24 @@ public class RobotsTxt {
          * @return true if the path is allowed, false otherwise
          */
         public boolean allows(final String path) {
+            return allows(path, false);
+        }
+
+        /**
+         * Checks if the given path is allowed according to this directive, optionally matching the rules without
+         * regard to case. See {@link #allows(String)} for how the rules are applied.
+         *
+         * @param path the path to check
+         * @param ignoreCase true to match the paths of the rules without regard to case
+         * @return true if the path is allowed, false otherwise
+         */
+        public boolean allows(final String path, final boolean ignoreCase) {
             PathPattern longestAllowMatch = null;
             PathPattern longestDisallowMatch = null;
 
             // Find the longest matching Allow pattern
             for (final PathPattern allowPattern : allowedPaths) {
-                if (allowPattern.matches(path)) {
+                if (allowPattern.matches(path, ignoreCase)) {
                     if (longestAllowMatch == null || allowPattern.getPriorityLength() > longestAllowMatch.getPriorityLength()) {
                         longestAllowMatch = allowPattern;
                     }
@@ -716,7 +751,7 @@ public class RobotsTxt {
 
             // Find the longest matching Disallow pattern
             for (final PathPattern disallowPattern : disallowedPaths) {
-                if (disallowPattern.matches(path)) {
+                if (disallowPattern.matches(path, ignoreCase)) {
                     if (longestDisallowMatch == null || disallowPattern.getPriorityLength() > longestDisallowMatch.getPriorityLength()) {
                         longestDisallowMatch = disallowPattern;
                     }

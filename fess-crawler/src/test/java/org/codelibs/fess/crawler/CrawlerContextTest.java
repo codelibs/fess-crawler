@@ -910,4 +910,12 @@ public class CrawlerContextTest extends PlainTestCase {
         assertEquals(4, crawlerContext.getMaxRetryCount());
         assertEquals(5, crawlerContext.getRobotsTxtMaxRetries());
     }
+
+    @Test
+    public void test_robotsTxtIgnoreCase() {
+        final CrawlerContext context = new CrawlerContext();
+        assertFalse(context.isRobotsTxtIgnoreCase());
+        context.setRobotsTxtIgnoreCase(true);
+        assertTrue(context.isRobotsTxtIgnoreCase());
+    }
 }

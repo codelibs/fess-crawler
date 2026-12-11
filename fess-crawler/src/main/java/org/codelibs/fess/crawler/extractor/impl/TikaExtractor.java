@@ -640,6 +640,8 @@ public class TikaExtractor extends PasswordBasedExtractor {
         if (muted) {
             muteSystemStreams();
         }
+        // the metadata of the parse, which holds the type that Tika detected, for the XML fallback below
+        final Metadata[] parsedMetadata = new Metadata[1];
         try {
             try {
                 final String resourceName = params == null ? null : params.get(ExtractData.RESOURCE_NAME_KEY);
@@ -660,6 +662,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                 }
 
                 final Metadata metadata = createMetadata(resourceName, contentType, contentEncoding, password);
+                parsedMetadata[0] = metadata;
 
                 final ParseContext parseContext = createParseContext(parser, params);
 
@@ -812,7 +815,8 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     throw new ExtractException("Failed to extract via Tika: reason=zipBombDetected", e);
                 }
                 final Throwable cause = e.getCause();
-                if (cause instanceof SAXException) {
+                if (cause instanceof SAXException
+                        && isXmlType(parsedMetadata[0] == null ? null : parsedMetadata[0].get(ExtractData.CONTENT_TYPE))) {
                     final Extractor xmlExtractor = crawlerContainer.getComponent("xmlExtractor");
                     if (xmlExtractor != null) {
                         try (InputStream in = openMaterializedInput(inputStream, tempFile, isByteStream)) {
@@ -880,6 +884,23 @@ public class TikaExtractor extends PasswordBasedExtractor {
             }
         }
         return false;
+    }
+
+    /**
+     * Checks whether a document of the type is plain XML text, which the xmlExtractor can read when the XML parser of Tika
+     * refuses it. A package such as an OOXML or an OpenDocument file is a zip, and the SAXException of one of its parts
+     * (for example one with more entity expansions than the JDK allows) must not end in the raw zip bytes as the text.
+     *
+     * @param type the content type that Tika detected, or null if it did not
+     * @return {@code true} if the type is XML or not known
+     */
+    protected boolean isXmlType(final String type) {
+        if (StringUtil.isBlank(type)) {
+            return true;
+        }
+        final int param = type.indexOf(';');
+        final String mime = (param < 0 ? type : type.substring(0, param)).trim().toLowerCase(Locale.ROOT);
+        return "application/xml".equals(mime) || "text/xml".equals(mime) || mime.endsWith("+xml");
     }
 
     /**

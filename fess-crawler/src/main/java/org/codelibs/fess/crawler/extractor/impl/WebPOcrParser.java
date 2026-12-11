@@ -62,8 +62,8 @@ public class WebPOcrParser implements Parser {
 
     private static final Logger logger = LogManager.getLogger(WebPOcrParser.class);
 
-    /** The largest image to decode: a WebP of a few bytes can declare 16383 x 16383 pixels. */
-    protected static final long MAX_PIXELS = 25_000_000L;
+    /** The largest image to decode (about 64 MB; a WebP of a few bytes can declare 16383 x 16383 pixels). */
+    protected static final long MAX_PIXELS = 16_000_000L;
 
     private static final Set<MediaType> SUPPORTED_TYPES = Collections.singleton(MediaType.image("webp"));
 

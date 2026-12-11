@@ -467,6 +467,69 @@ public class TikaExtractorTest extends PlainTestCase {
         }
     }
 
+    // a part of an OOXML file with more entity expansions than the JDK allows makes Tika throw a SAXException, and the
+    // xmlExtractor fallback, which is for XML documents, must not return the raw zip bytes as the text of the document
+    @Test
+    public void test_getTika_ooxmlEntityBombIsNotReadAsXml() throws IOException {
+        final StandardCrawlerContainer container = new StandardCrawlerContainer();
+        container.singleton("mimeTypeHelper", MimeTypeHelperImpl.class)
+                .singleton("tikaExtractor", TikaExtractor.class)
+                .singleton("xmlExtractor", XmlExtractor.class);
+        final TikaExtractor extractor = container.getComponent("tikaExtractor");
+
+        final StringBuilder dtd = new StringBuilder("<!DOCTYPE w:document [<!ENTITY e0 \"ENTITYBOMBTEXT\">");
+        for (int i = 1; i < 10; i++) {
+            dtd.append("<!ENTITY e").append(i).append(" \"");
+            for (int j = 0; j < 10; j++) {
+                dtd.append("&e").append(i - 1).append(";");
+            }
+            dtd.append("\">");
+        }
+        dtd.append("]>");
+        final String document = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + dtd
+                + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>&e9;</w:t></w:r></w:p></w:body></w:document>";
+        final ByteArrayOutputStream docx = new ByteArrayOutputStream();
+        try (ZipOutputStream out = new ZipOutputStream(docx)) {
+            out.putNextEntry(new ZipEntry("[Content_Types].xml"));
+            out.write(
+                    ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                            + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                            + "<Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" "
+                            + "ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>")
+                                    .getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry("_rels/.rels"));
+            out.write(
+                    ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                            + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" "
+                            + "Target=\"word/document.xml\"/></Relationships>").getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry("word/document.xml"));
+            out.write(document.getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        try {
+            final String content = extractor.getText(new ByteArrayInputStream(docx.toByteArray()), null).getContent();
+            Assertions.assertFalse(content.contains("[Content_Types].xml") || content.startsWith("PK"),
+                    "the zip bytes are the text: " + content);
+        } catch (final ExtractException e) {
+            // refused: no text is better than the raw bytes of the package
+            Assertions.assertFalse(e.getMessage().contains("reason=zipBombDetected"), e.getMessage());
+        }
+    }
+
+    @Test
+    public void test_isXmlType() {
+        Assertions.assertTrue(tikaExtractor.isXmlType(null));
+        Assertions.assertTrue(tikaExtractor.isXmlType("application/xml"));
+        Assertions.assertTrue(tikaExtractor.isXmlType("text/xml; charset=UTF-8"));
+        Assertions.assertTrue(tikaExtractor.isXmlType("application/rss+xml"));
+        Assertions.assertTrue(tikaExtractor.isXmlType("application/atom+xml"));
+        Assertions.assertFalse(tikaExtractor.isXmlType("application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+        Assertions.assertFalse(tikaExtractor.isXmlType("application/vnd.oasis.opendocument.text"));
+        Assertions.assertFalse(tikaExtractor.isXmlType("application/zip"));
+    }
+
     @Test
     public void test_getTika_tar() {
         final InputStream in = ResourceUtil.getResourceAsStream("extractor/tar/test.tar");

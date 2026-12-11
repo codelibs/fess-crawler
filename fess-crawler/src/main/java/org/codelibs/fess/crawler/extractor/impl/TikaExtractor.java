@@ -201,6 +201,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
     /** Precompiled pattern for collapsing whitespace runs in {@link #stripHtmlTags(String)}. */
     private static final Pattern HTML_WHITESPACE_PATTERN = Pattern.compile("\\s+");
 
+    /** The message of the exception that the OCR parser of Tika 4.3 or later throws for an image that Tesseract cannot read. */
+    private static final String OCR_INPUT_REJECTED_MESSAGE = "not an image tesseract accepts";
+
     /** Tesseract OCR config that skips OCR, used when a blank content is parsed again. */
     private static final TesseractOCRConfig SKIP_OCR_CONFIG = new TesseractOCRConfig();
 
@@ -492,7 +495,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
             if (StandardCharsets.ISO_8859_1.equals(charset) || StandardCharsets.US_ASCII.equals(charset)) {
                 return WINDOWS_1252;
             }
-            return CharsetSupersets.decodeAs(charset).name();
+            return CharsetSupersets.jdkDecodeAs(charset).name();
         } catch (final IllegalArgumentException e) {
             return charsetName;
         }
@@ -534,7 +537,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
         try (TikaInputStream tis = TikaInputStream.get(probe)) {
             final List<EncodingResult> results = EncodingDetectorHolder.DETECTOR.detect(tis, metadata, new ParseContext());
             if (results != null && !results.isEmpty()) {
-                return CharsetSupersets.decodeAs(results.get(0).getCharset());
+                return CharsetSupersets.jdkDecodeAs(results.get(0).getCharset());
             }
         } catch (final Exception e) {
             if (logger.isDebugEnabled()) {
@@ -660,11 +663,40 @@ public class TikaExtractor extends PasswordBasedExtractor {
 
                 final ParseContext parseContext = createParseContext(parser, params);
 
-                String content = getContent(writer -> {
-                    try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
-                        parser.parse(in, new BodyContentHandler(writer), metadata, parseContext);
+                String content;
+                try {
+                    content = getContent(writer -> {
+                        try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
+                            parser.parse(in, new BodyContentHandler(writer), metadata, parseContext);
+                        }
+                    }, normalizeText, resourceName);
+                } catch (final TikaException e) {
+                    if (!isOcrInputRejected(e)) {
+                        throw e;
                     }
-                }, normalizeText, resourceName);
+                    // Tika 4.3 fails the document when the OCR parser is given an image that Tesseract cannot read (for example
+                    // WebP), instead of leaving the text out, so the document is parsed again without the OCR.
+                    if (logger.isDebugEnabled()) {
+                        logger.debug("retry without the OCR, which does not accept the image: resourceName={}", resourceName);
+                    }
+                    final ParseContext skipOcrParseContext = createParseContext(parser, params);
+                    skipOcrParseContext.set(TesseractOCRConfig.class, SKIP_OCR_CONFIG);
+                    // the metadata of the parse that failed would be kept twice, as the parsers add values to it
+                    final Metadata initialMetadata = createMetadata(resourceName, contentType, contentEncoding, password);
+                    for (final String name : metadata.names()) {
+                        metadata.remove(name);
+                    }
+                    for (final String name : initialMetadata.names()) {
+                        for (final String value : initialMetadata.getValues(name)) {
+                            metadata.add(name, value);
+                        }
+                    }
+                    content = getContent(writer -> {
+                        try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
+                            parser.parse(in, new BodyContentHandler(writer), metadata, skipOcrParseContext);
+                        }
+                    }, normalizeText, resourceName);
+                }
                 if (StringUtil.isBlank(content)) {
                     // OCR is slow and has already run in the first parse, so the retries skip it.
                     final ParseContext retryParseContext = createParseContext(parser, params);
@@ -829,6 +861,22 @@ public class TikaExtractor extends PasswordBasedExtractor {
                             resourceName, maxCompressionRatio, maxUncompressionSize);
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether the exception, or one of its causes, reports that the OCR parser rejected the image, which is one
+     * that Tesseract cannot read (Tika 4.3 or later checks the signature of the image).
+     *
+     * @param e the exception thrown by the parse
+     * @return {@code true} if the OCR parser rejected the image
+     */
+    protected boolean isOcrInputRejected(final Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t.getMessage() != null && t.getMessage().contains(OCR_INPUT_REJECTED_MESSAGE)) {
+                return true;
             }
         }
         return false;

@@ -456,7 +456,7 @@ public class TikaExtractorTest extends PlainTestCase {
         final ByteArrayOutputStream zip = new ByteArrayOutputStream();
         try (ZipOutputStream out = new ZipOutputStream(zip)) {
             out.putNextEntry(new ZipEntry("bomb.txt"));
-            out.write(new byte[5000000]);
+            out.write("a".repeat(5000000).getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
         }
         try {
@@ -736,9 +736,9 @@ public class TikaExtractorTest extends PlainTestCase {
         assertFalse(extractData.getContent().contains("Invoice"));
     }
 
+    // Tika 4.3 throws for an image that Tesseract cannot read (WebP), which failed the whole document
     @Test
-    public void test_getTika_webp_ocr() throws Exception {
-        org.junit.jupiter.api.Assumptions.assumeTrue(new TesseractOCRParser().hasTesseract(), "tesseract is not installed");
+    public void test_getTika_webp_ocrRejectsTheImage() throws Exception {
         final TesseractOCRConfig config = new TesseractOCRConfig();
         config.setLanguage("eng");
         tikaExtractor.setTesseractOCRConfig(config);
@@ -746,7 +746,11 @@ public class TikaExtractorTest extends PlainTestCase {
         final ExtractData extractData = tikaExtractor.getText(in, null);
         CloseableUtil.closeQuietly(in);
         assertEquals("image/webp", extractData.getValues(ExtractData.CONTENT_TYPE)[0]);
-        assertTrue(extractData.getContent().contains("Invoice 2026"));
+        assertFalse(extractData.getContent().contains("Invoice"));
+        // the metadata of the parse that the OCR parser rejected is not kept twice
+        for (final String key : extractData.getKeySet()) {
+            Assertions.assertEquals(1, extractData.getValues(key).length, key);
+        }
     }
 
     @Test
@@ -1632,11 +1636,11 @@ public class TikaExtractorTest extends PlainTestCase {
         Assertions.assertTrue(size > 4500 && size <= 5000, "the text is cut at the limit: " + size);
     }
 
-    // A zip of NUL bytes is written as U+FFFD, 3 bytes each in UTF-8, so its text reached maxTextBytes before Tika's
+    // A zip of 3-byte characters (hiragana here; NUL bytes are no longer read as a text by Tika 4.3) is 3 bytes each in UTF-8, so its text reached maxTextBytes before Tika's
     // zip bomb check (characters against the source bytes) could find it, and the zip was indexed with the entry name
     @Test
-    public void test_getText_zipBombOfNulBytesOverTheTextLimit() throws IOException {
-        final byte[] zip = zip("zeros.txt", new byte[10 << 20]);
+    public void test_getText_zipBombOfMultiByteTextOverTheTextLimit() throws IOException {
+        final byte[] zip = zip("kana.txt", "\u3042".repeat(4 << 20).getBytes(StandardCharsets.UTF_8));
         tikaExtractor.maxCompressionRatio = 100;
         tikaExtractor.maxUncompressionSize = 1_000_000;
         // the cut at 666,666 characters comes before the check at zip.length * 100 (about 1,020,000) characters

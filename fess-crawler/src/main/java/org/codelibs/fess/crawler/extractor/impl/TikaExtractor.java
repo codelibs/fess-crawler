@@ -492,7 +492,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
             if (StandardCharsets.ISO_8859_1.equals(charset) || StandardCharsets.US_ASCII.equals(charset)) {
                 return WINDOWS_1252;
             }
-            return CharsetSupersets.decodeAs(charset).name();
+            return CharsetSupersets.jdkDecodeAs(charset).name();
         } catch (final IllegalArgumentException e) {
             return charsetName;
         }
@@ -534,7 +534,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
         try (TikaInputStream tis = TikaInputStream.get(probe)) {
             final List<EncodingResult> results = EncodingDetectorHolder.DETECTOR.detect(tis, metadata, new ParseContext());
             if (results != null && !results.isEmpty()) {
-                return CharsetSupersets.decodeAs(results.get(0).getCharset());
+                return CharsetSupersets.jdkDecodeAs(results.get(0).getCharset());
             }
         } catch (final Exception e) {
             if (logger.isDebugEnabled()) {

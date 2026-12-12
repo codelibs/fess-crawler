@@ -617,4 +617,9 @@ public class FileSystemClientTest extends PlainTestCase {
             assertEquals(file.toURI().toASCIIString(), fsClient.toFileUrl(file));
         }
     }
+
+    @Test
+    public void test_preprocessUri_supplementaryCharacter() {
+        assertEquals("file:///tmp/%F0%A0%AE%9F/a%20b", new FileSystemClient().preprocessUri("/tmp/\uD842\uDF9F/a b"));
+    }
 }

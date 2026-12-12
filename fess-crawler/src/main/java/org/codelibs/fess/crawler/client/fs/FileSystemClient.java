@@ -432,13 +432,15 @@ public class FileSystemClient extends AbstractCrawlerClient {
 
         final StringBuilder buf = new StringBuilder(filePath.length() + 100);
         try {
-            for (final char c : filePath.toCharArray()) {
+            // by code point: each half of a surrogate pair cannot be encoded on its own
+            for (int i = 0; i < filePath.length(); i += Character.charCount(filePath.codePointAt(i))) {
+                final int c = filePath.codePointAt(i);
                 if (c == ' ') {
                     buf.append("%20");
                 } else {
-                    final String str = String.valueOf(c);
+                    final String str = Character.toString(c);
                     if (StringUtil.isAsciiPrintable(str)) {
-                        buf.append(c);
+                        buf.append(str);
                     } else {
                         buf.append(URLEncoder.encode(str, charset));
                     }

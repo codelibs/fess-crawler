@@ -30,6 +30,7 @@ import javax.xml.XMLConstants;
 import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
 
+import org.apache.commons.io.input.CloseShieldInputStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
@@ -128,7 +129,9 @@ public class SitemapsHelper {
             // gz - only attempt decompression on first pass
             if (recursive) {
                 bis.reset();
-                return isValid(new GZIPInputStream(bis), false);
+                try (GZIPInputStream gzip = new GZIPInputStream(CloseShieldInputStream.wrap(bis))) {
+                    return isValid(gzip, false);
+                }
             }
         } catch (final Exception e) {
             if (logger.isDebugEnabled()) {
@@ -199,7 +202,9 @@ public class SitemapsHelper {
             // gz - only attempt decompression on first pass, apply size limit on decompressed stream
             if (recursive) {
                 bis.reset();
-                return parse(wrapWithSizeLimit(new GZIPInputStream(bis)), false, sitemapBaseUrl);
+                try (GZIPInputStream gzip = new GZIPInputStream(CloseShieldInputStream.wrap(bis))) {
+                    return parse(wrapWithSizeLimit(gzip), false, sitemapBaseUrl);
+                }
             }
             throw new CrawlingAccessException("Unrecognized sitemap format: " + preloadDate);
         } catch (final CrawlingAccessException e) {

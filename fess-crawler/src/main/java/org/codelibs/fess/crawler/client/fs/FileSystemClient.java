@@ -24,6 +24,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclFileAttributeView;
@@ -32,6 +33,7 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.UserPrincipal;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -81,6 +83,9 @@ public class FileSystemClient extends AbstractCrawlerClient {
 
     /** Init parameter deciding whether a symbolic link is followed. */
     public static final String FOLLOW_SYMLINK_PROPERTY = "followSymlink";
+
+    /** Upper-case hex digits for percent-encoding */
+    private static final HexFormat HEX_FORMAT = HexFormat.of().withUpperCase();
 
     /** Character encoding for files */
     protected String charset = Constants.UTF_8;
@@ -255,7 +260,7 @@ public class FileSystemClient extends AbstractCrawlerClient {
                                 logger.info("Skipped a symbolic link that leads back to a parent directory: file={}", f.getAbsolutePath());
                                 continue;
                             }
-                            final String childUri = f.toURI().toASCIIString();
+                            final String childUri = toFileUrl(f);
                             requestDataSet.add(RequestDataBuilder.newRequestData().get().url(childUri).build());
                         }
                     } else {
@@ -279,6 +284,28 @@ public class FileSystemClient extends AbstractCrawlerClient {
         }
 
         return responseData;
+    }
+
+    /**
+     * Builds the URL of a file, with non-ASCII characters percent-encoded as UTF-8.
+     *
+     * <p>{@link URI#toASCIIString()} is not used because it applies Unicode NFC normalization,
+     * which names a different file where the file system keeps names as they are.</p>
+     *
+     * @param file the file
+     * @return the file URL
+     */
+    protected String toFileUrl(final File file) {
+        final byte[] bytes = file.toURI().toString().getBytes(StandardCharsets.UTF_8);
+        final StringBuilder buf = new StringBuilder(bytes.length);
+        for (final byte b : bytes) {
+            if (b >= 0) {
+                buf.append((char) b);
+            } else {
+                buf.append('%').append(HEX_FORMAT.toHexDigits(b));
+            }
+        }
+        return buf.toString();
     }
 
     /**
@@ -405,13 +432,15 @@ public class FileSystemClient extends AbstractCrawlerClient {
 
         final StringBuilder buf = new StringBuilder(filePath.length() + 100);
         try {
-            for (final char c : filePath.toCharArray()) {
+            // by code point: each half of a surrogate pair cannot be encoded on its own
+            for (int i = 0; i < filePath.length(); i += Character.charCount(filePath.codePointAt(i))) {
+                final int c = filePath.codePointAt(i);
                 if (c == ' ') {
                     buf.append("%20");
                 } else {
-                    final String str = String.valueOf(c);
+                    final String str = Character.toString(c);
                     if (StringUtil.isAsciiPrintable(str)) {
-                        buf.append(c);
+                        buf.append(str);
                     } else {
                         buf.append(URLEncoder.encode(str, charset));
                     }

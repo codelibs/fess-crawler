@@ -585,4 +585,41 @@ public class FileSystemClientTest extends PlainTestCase {
             return extractor.getText(in, params).getContent();
         }
     }
+
+    /**
+     * java.net.URI#toASCIIString applies NFC normalization, which changes the name of the file and
+     * makes it impossible to find on a file system that keeps the name as it is. The URL string is
+     * asserted here because some file systems find the file under either form.
+     */
+    @Test
+    public void test_toFileUrl_keepsUnicodeForm() throws Exception {
+        final File dir = tempDir();
+        // decomposed (NFD) HIRAGANA KA + COMBINING VOICED SOUND MARK
+        final File nfdFile = new File(dir, "\u304B\u3099.txt");
+        final String nfdUrl = fsClient.toFileUrl(nfdFile);
+        assertEquals("/%E3%81%8B%E3%82%99.txt", nfdUrl.substring(nfdUrl.lastIndexOf('/')));
+        assertEquals(nfdFile.getAbsolutePath(), new File(new URI(nfdUrl)).getAbsolutePath());
+
+        // CJK COMPATIBILITY IDEOGRAPH-FA19, which NFC replaces with U+795E
+        final File compatibilityFile = new File(dir, "\uFA19.txt");
+        final String compatibilityUrl = fsClient.toFileUrl(compatibilityFile);
+        assertEquals("/%EF%A8%99.txt", compatibilityUrl.substring(compatibilityUrl.lastIndexOf('/')));
+        assertEquals(compatibilityFile.getAbsolutePath(), new File(new URI(compatibilityUrl)).getAbsolutePath());
+    }
+
+    @Test
+    public void test_toFileUrl_nfcNameIsEncodedAsByToASCIIString() {
+        final File dir = tempDir();
+        final String[] names = { "text.txt", "text 3.txt", "100%.txt", "a#b?c.txt", "[a]{b}|c.txt", "\u304C.txt", "\u3000\u00A0.txt",
+                "\uD55C.txt", "\uD842\uDF9F.txt" };
+        for (final String name : names) {
+            final File file = new File(dir, name);
+            assertEquals(file.toURI().toASCIIString(), fsClient.toFileUrl(file));
+        }
+    }
+
+    @Test
+    public void test_preprocessUri_supplementaryCharacter() {
+        assertEquals("file:///tmp/%F0%A0%AE%9F/a%20b", new FileSystemClient().preprocessUri("/tmp/\uD842\uDF9F/a b"));
+    }
 }

@@ -215,7 +215,7 @@ public class Hc5HttpClient extends HcHttpClient {
     protected HttpClientContext httpClientContext = HttpClientContext.create();
 
     /** The context of the requests of each thread, taken over from {@link #httpClientContext}. */
-    private ThreadLocal<HttpClientContext> requestContext = ThreadLocal.withInitial(this::createRequestContext);
+    private final ThreadLocal<HttpClientContext> requestContext = ThreadLocal.withInitial(this::createRequestContext);
 
     /** Proxy host name */
     protected String proxyHost;
@@ -1667,13 +1667,13 @@ public class Hc5HttpClient extends HcHttpClient {
     }
 
     /**
-     * Sets the HTTP client context for requests.
+     * Sets the HTTP client context for requests. Set it before the first request: a thread keeps the context which it
+     * has taken over from the previous one.
      *
      * @param httpClientContext The HTTP client context
      */
     public void setHttpClientContext(final HttpClientContext httpClientContext) {
         this.httpClientContext = httpClientContext;
-        requestContext = ThreadLocal.withInitial(this::createRequestContext);
     }
 
     /**

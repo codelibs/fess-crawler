@@ -16,6 +16,11 @@
 package org.codelibs.fess.crawler.client.ftp;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.stream.Stream;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -61,6 +66,10 @@ public class FtpClientTest extends PlainTestCase {
     }
 
     public FtpServer startFtpServer(int port, String username, String password) throws FtpException {
+        return startFtpServer(port, username, password, username == null ? null : ResourceUtil.getResourceAsFile("test"));
+    }
+
+    private FtpServer startFtpServer(final int port, final String username, final String password, final File homeDir) throws FtpException {
         FtpServerFactory factory = new FtpServerFactory();
         ListenerFactory lisnerFactory = new ListenerFactory();
         lisnerFactory.setPort(port);
@@ -71,8 +80,7 @@ public class FtpClientTest extends PlainTestCase {
             BaseUser ftpUser = new BaseUser();
             ftpUser.setName(username);
             ftpUser.setPassword(password);
-            final File file = ResourceUtil.getResourceAsFile("test");
-            String path = file.getAbsolutePath();
+            String path = homeDir.getAbsolutePath();
             ftpUser.setHomeDirectory(path);
 
             userManager.save(ftpUser);
@@ -203,6 +211,60 @@ public class FtpClientTest extends PlainTestCase {
                 server.stop();
             }
         }
+    }
+
+    /** Characters that java.net.URI rejects or reads as a query or a fragment are ordinary in a file name. */
+    @Test
+    public void test_doGet_specialCharacterNames() throws Exception {
+        final String[] names = { "hash#1.txt", "question?.txt", "br[1].txt", "brace{1}.txt", "pipe|x.txt", "caret^1.txt",
+                "ideo\u3000space.txt", "dir#2/inner [1].txt" };
+        final Path home = Files.createTempDirectory("ftp-names");
+        for (final String name : names) {
+            final Path file = home.resolve(name);
+            Files.createDirectories(file.getParent());
+            Files.write(file, name.getBytes(StandardCharsets.UTF_8));
+        }
+        FtpServer server = null;
+        try {
+            server = startFtpServer(FTP_PORT, "testuser", "testpass", home.toFile());
+            final Map<String, Object> params = new HashMap<String, Object>();
+            final FtpAuthentication auth = new FtpAuthentication();
+            auth.setUsername("testuser");
+            auth.setPassword("testpass");
+            params.put(FtpClient.FTP_AUTHENTICATIONS_PROPERTY, new FtpAuthentication[] { auth });
+            ftpClient.setInitParameterMap(params);
+
+            final String root = "ftp://localhost:" + FTP_PORT + "/";
+            for (final String name : names) {
+                final ResponseData responseData = ftpClient.doGet(root + name);
+                assertEquals(200, responseData.getHttpStatusCode());
+                assertEquals(root + name, responseData.getUrl());
+                assertEquals(name, new String(InputStreamUtil.getBytes(responseData.getResponseBody()), StandardCharsets.UTF_8));
+            }
+            try {
+                ftpClient.doGet(root + "dir#2");
+                fail();
+            } catch (final ChildUrlsException e) {
+                assertEquals(root + "dir#2/inner [1].txt", e.getChildUrlList().iterator().next().getUrl());
+            }
+        } finally {
+            if (server != null) {
+                server.stop();
+            }
+            try (Stream<Path> paths = Files.walk(home)) {
+                paths.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
+            }
+        }
+    }
+
+    @Test
+    public void test_ftpInfo_specialCharacters() {
+        final String value = "ftp://123.123.123.123/d#1/a?b [1]{2}|^%41\u3000.txt";
+        final FtpInfo ftpInfo = new FtpClient.FtpInfo(value, Constants.UTF_8);
+        assertEquals(value, ftpInfo.toUrl());
+        assertEquals("123.123.123.123", ftpInfo.getHost());
+        assertEquals("/d#1", ftpInfo.getParent());
+        assertEquals("a?b [1]{2}|^%41\u3000.txt", ftpInfo.getName());
     }
 
     @Test

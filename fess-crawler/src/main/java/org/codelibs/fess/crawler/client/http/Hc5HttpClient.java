@@ -24,8 +24,6 @@ import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.NoRouteToHostException;
 import java.net.SocketException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -1131,13 +1129,7 @@ public class Hc5HttpClient extends HcHttpClient {
             if (httpStatusCode != Constants.NOT_MODIFIED_STATUS_CODE && isRedirectHttpStatus(httpStatusCode)) {
                 final Header locationHeader = response.getFirstHeader("location");
                 if (locationHeader != null) {
-                    final String redirectLocation;
-                    if (locationHeader.getValue().startsWith("/")) {
-                        redirectLocation = constructRedirectLocation(url, locationHeader.getValue());
-                    } else {
-                        redirectLocation = locationHeader.getValue();
-                    }
-                    responseData.setRedirectLocation(redirectLocation);
+                    responseData.setRedirectLocation(resolveRedirectLocation(url, locationHeader.getValue()));
                     return responseData;
                 }
                 throw new CrawlingAccessException("Invalid redirect location at " + UserInfoUtil.removeUserInfo(url));
@@ -1475,25 +1467,6 @@ public class Hc5HttpClient extends HcHttpClient {
             return defaultRoutePlanner;
         }
         return null;
-    }
-
-    /**
-     * Constructs the redirect location from a base URL and location header.
-     *
-     * @param url The base URL
-     * @param location The location header value
-     * @return The constructed redirect location
-     */
-    protected static String constructRedirectLocation(final String url, final String location) {
-        try {
-            URI uri = new URI(url);
-            if (StringUtil.isNotEmpty(location)) {
-                uri = uri.resolve(location.replace(" ", "%20"));
-            }
-            return uri.normalize().toASCIIString();
-        } catch (URISyntaxException e) {
-            throw new CrawlingAccessException(e);
-        }
     }
 
     /**

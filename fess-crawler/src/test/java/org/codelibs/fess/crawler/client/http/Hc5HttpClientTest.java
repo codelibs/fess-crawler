@@ -15,6 +15,11 @@
  */
 package org.codelibs.fess.crawler.client.http;
 
+import java.util.concurrent.Future;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.Collections;
+import java.util.ArrayList;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -123,6 +128,82 @@ public class Hc5HttpClientTest extends PlainTestCase {
             assertEquals(200, responseData.getHttpStatusCode());
         } finally {
             server.stop();
+        }
+    }
+
+    // the crawler threads of a crawling config share one client, and each of their requests has to be authenticated
+    @Test
+    public void test_doGet_proxyAuthentication_concurrentRequests() throws Exception {
+        final SimpleHttpServer server = startBasicAuthServer("Proxy-Authorization", "Proxy-Authenticate", 407);
+        try {
+            final Map<String, Object> params = new HashMap<>();
+            params.put(HcHttpClient.PROXY_HOST_PROPERTY, "127.0.0.1");
+            params.put(HcHttpClient.PROXY_PORT_PROPERTY, server.port());
+            params.put(HcHttpClient.PROXY_CREDENTIALS_PROPERTY,
+                    new org.apache.hc.client5.http.auth.UsernamePasswordCredentials("user", "pass".toCharArray()));
+            httpClient.setInitParameterMap(params);
+
+            assertEquals(Collections.emptyList(), getConcurrently("http://target.invalid/page"));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void test_doGet_basicAuthentication_concurrentRequests() throws Exception {
+        final SimpleHttpServer server = startBasicAuthServer("Authorization", "WWW-Authenticate", 401);
+        try {
+            final Map<String, Object> params = new HashMap<>();
+            params.put(HcHttpClient.AUTHENTICATIONS_PROPERTY,
+                    new Hc5Authentication[] { new Hc5Authentication(new org.apache.hc.client5.http.auth.AuthScope(null, -1),
+                            new org.apache.hc.client5.http.auth.UsernamePasswordCredentials("user", "pass".toCharArray()), null) });
+            httpClient.setInitParameterMap(params);
+
+            assertEquals(Collections.emptyList(), getConcurrently("http://127.0.0.1:" + server.port() + "/page"));
+        } finally {
+            server.stop();
+        }
+    }
+
+    private SimpleHttpServer startBasicAuthServer(final String requestHeader, final String challengeHeader, final int status)
+            throws IOException {
+        final String expected = "Basic " + Base64.getEncoder().encodeToString("user:pass".getBytes(StandardCharsets.UTF_8));
+        final SimpleHttpServer server = new SimpleHttpServer();
+        server.setHandler(exchange -> {
+            final boolean authorized = expected.equals(exchange.getRequestHeaders().getFirst(requestHeader));
+            if (!authorized) {
+                exchange.getResponseHeaders().add(challengeHeader, "Basic realm=\"test\"");
+            }
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(authorized ? 200 : status, 2);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("ok".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.setExecutor(Executors.newFixedThreadPool(8));
+        server.start();
+        return server;
+    }
+
+    /** Requests the URL many times from several threads and returns the statuses which are not 200. */
+    private List<Integer> getConcurrently(final String url) throws Exception {
+        final ExecutorService executor = Executors.newFixedThreadPool(8);
+        try {
+            final List<Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < 400; i++) {
+                final String target = url + i;
+                futures.add(executor.submit(() -> httpClient.doGet(target).getHttpStatusCode()));
+            }
+            final List<Integer> failed = new ArrayList<>();
+            for (final Future<Integer> future : futures) {
+                final Integer status = future.get();
+                if (status != 200) {
+                    failed.add(status);
+                }
+            }
+            return failed;
+        } finally {
+            executor.shutdownNow();
         }
     }
 
@@ -2058,6 +2139,10 @@ public class Hc5HttpClientTest extends PlainTestCase {
         void setHandler(final com.sun.net.httpserver.HttpHandler handler) throws IOException {
             http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             http.createContext("/", handler);
+        }
+
+        void setExecutor(final java.util.concurrent.Executor executor) {
+            http.setExecutor(executor);
         }
 
         void start() {

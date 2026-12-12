@@ -461,6 +461,7 @@ public class EmlExtractor extends AbstractExtractor {
             if (attached) {
                 recordAttachmentName(ctx, part);
             }
+            final int partCount = ctx.partCount;
             try {
                 final Object content = part.getContent();
                 if (content instanceof Part) {
@@ -471,6 +472,12 @@ public class EmlExtractor extends AbstractExtractor {
                     throw e;
                 }
                 logger.warn("Failed to extract an attached message.", e);
+            } finally {
+                // The parts of an attached message do not use up the limit of the containing one, so that the
+                // parts which follow it are still read. The limit on the message size bounds the total.
+                if (attached) {
+                    ctx.partCount = partCount;
+                }
             }
             return;
         }

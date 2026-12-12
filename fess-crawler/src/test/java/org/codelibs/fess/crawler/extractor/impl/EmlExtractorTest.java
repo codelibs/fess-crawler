@@ -1123,4 +1123,21 @@ public class EmlExtractorTest extends PlainTestCase {
             assertTrue(extractor.getText(in, null).getContent().contains("forwarded"));
         }
     }
+
+    @Test
+    public void test_attachedMessageOverPartLimit_keepsFollowingParts() throws Exception {
+        final StringBuilder attached = new StringBuilder(
+                "Content-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\nContent-Type: multipart/mixed; boundary=in\r\n\r\n");
+        for (int i = 0; i < 10; i++) {
+            attached.append("--in\r\nContent-Type: text/plain\r\n\r\ninner\r\n");
+        }
+        attached.append("--in--");
+        final EmlExtractor extractor = new EmlExtractor();
+        extractor.setMaxParts(5);
+        try (final InputStream in = toMultipart(TEXT_PART, attached.toString(), "Content-Type: text/plain\r\n\r\ntrailing")) {
+            final String content = extractor.getText(in, null).getContent();
+            assertTrue(content.contains("forwarded"));
+            assertTrue(content.contains("trailing"));
+        }
+    }
 }

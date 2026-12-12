@@ -165,6 +165,43 @@ public class Hc5HttpClientTest extends PlainTestCase {
         }
     }
 
+    // a form login runs while the client is initialized, and the requests of every thread need its session
+    @Test
+    public void test_doGet_formAuthentication_concurrentRequests() throws Exception {
+        final SimpleHttpServer server = new SimpleHttpServer();
+        server.setHandler(exchange -> {
+            final boolean login = "/login".equals(exchange.getRequestURI().getPath());
+            final String cookie = exchange.getRequestHeaders().getFirst("Cookie");
+            final boolean authorized = login || cookie != null && cookie.contains("session=ok");
+            if (login) {
+                exchange.getResponseHeaders().add("Set-Cookie", "session=ok; Path=/");
+            }
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(authorized ? 200 : 403, 2);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("ok".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.setExecutor(Executors.newFixedThreadPool(8));
+        server.start();
+        try {
+            final String base = "http://127.0.0.1:" + server.port();
+            final Map<String, String> formParams = new HashMap<>();
+            formParams.put("login_method", "POST");
+            formParams.put("login_url", base + "/login");
+            final Map<String, Object> params = new HashMap<>();
+            params.put(HcHttpClient.AUTHENTICATIONS_PROPERTY,
+                    new Hc5Authentication[] { new Hc5Authentication(new org.apache.hc.client5.http.auth.AuthScope(null, -1),
+                            new org.apache.hc.client5.http.auth.UsernamePasswordCredentials("user", "pass".toCharArray()),
+                            new org.codelibs.fess.crawler.client.http.form.Hc5FormScheme(formParams)) });
+            httpClient.setInitParameterMap(params);
+
+            assertEquals(Collections.emptyList(), getConcurrently(base + "/page"));
+        } finally {
+            server.stop();
+        }
+    }
+
     private SimpleHttpServer startBasicAuthServer(final String requestHeader, final String challengeHeader, final int status)
             throws IOException {
         final String expected = "Basic " + Base64.getEncoder().encodeToString("user:pass".getBytes(StandardCharsets.UTF_8));

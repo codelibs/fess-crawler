@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.xpath.XPathExpression;
 
 import org.apache.logging.log4j.LogManager;
@@ -41,10 +42,13 @@ import org.codelibs.core.io.ResourceUtil;
 import org.codelibs.fess.crawler.container.StandardCrawlerContainer;
 import org.codelibs.fess.crawler.entity.ExtractData;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
+import org.codelibs.nekohtml.parsers.DOMParser;
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 
 /**
  * @author shinsuke
@@ -1416,5 +1420,59 @@ public class HtmlExtractorTest extends PlainTestCase {
         final ExtractData extractData = newExtractor().getText(toStream(html), null);
 
         Assertions.assertEquals("before after", extractData.getContent().replaceAll("\\s+", " ").trim());
+    }
+
+    @Test
+    public void test_getText_escapedMarkupIsText() {
+        assertEquals("zqp0003 the <!-- marker zqp0004 after", getContent("<p>zqp0003 the &lt;!-- marker</p><p>zqp0004 after</p>"));
+        assertEquals("zqp0005 use <script> tags zqp0006 after", getContent("<p>zqp0005 use &lt;script&gt; tags</p><p>zqp0006 after</p>"));
+        assertEquals("a <tag> b", getContent("<p>a &lt;tag&gt; b</p>"));
+    }
+
+    @Test
+    public void test_getText_entitiesAreDecodedOnce() {
+        assertEquals("& \" ' あ 𠮷 © é &lt;", getContent("<p>&amp; &quot; &#39; &#x3042; &#x20BB7; &copy; &eacute; &amp;lt;</p>"));
+    }
+
+    @Test
+    public void test_getText_entitiesInMetadata() {
+        final ExtractData data = getText("<html><head><title>t &lt;x&gt; &amp; y</title>"
+                + "<meta name=\"description\" content=\"a &lt;b&gt; &amp; &quot;c&quot;\"></head><body>d</body></html>");
+        assertEquals("t <x> & y", data.getValues("title")[0]);
+        assertEquals("a <b> & \"c\"", data.getValues("description")[0]);
+    }
+
+    @Test
+    public void test_getText_entitiesWhenParsingFails() {
+        final HtmlExtractor extractor = new HtmlExtractor() {
+            @Override
+            protected DOMParser getDomParser() {
+                try {
+                    return new DOMParser() {
+                        @Override
+                        public void parse(final InputSource inputSource) throws SAXException {
+                            throw new SAXException("failed");
+                        }
+                    };
+                } catch (final ParserConfigurationException e) {
+                    throw new CrawlerSystemException("Invalid parser configuration.", e);
+                }
+            }
+        };
+        final String content =
+                extractor.getText(toInputStream("<p>a &lt;tag&gt; &amp; b</p> <p title=\"&quot;c&quot;\">d</p>"), null).getContent();
+        assertEquals("a <tag> & b \"c\" d", content);
+    }
+
+    private ExtractData getText(final String html) {
+        return htmlExtractor.getText(toInputStream(html), null);
+    }
+
+    private String getContent(final String html) {
+        return getText(html).getContent();
+    }
+
+    private static InputStream toInputStream(final String html) {
+        return new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8));
     }
 }

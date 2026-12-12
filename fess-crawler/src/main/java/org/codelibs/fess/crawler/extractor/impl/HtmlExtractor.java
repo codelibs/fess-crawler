@@ -393,6 +393,15 @@ public class HtmlExtractor extends AbstractXmlExtractor {
         }
     }
 
+    /**
+     * Returns the document as it is. The HTML parser decodes entity references, and decoding them before it would
+     * turn escaped text, such as {@code &lt;script&gt;}, into markup.
+     */
+    @Override
+    protected String preprocessContent(final String content) {
+        return content;
+    }
+
     @Override
     protected ExtractData createExtractData(final String content) {
         final DOMParser parser = getDomParser();
@@ -400,7 +409,7 @@ public class HtmlExtractor extends AbstractXmlExtractor {
             parser.parse(new InputSource(reader));
         } catch (final Exception e) {
             logger.warn("Failed to parse the content.", e);
-            return new ExtractData(extractString(content));
+            return new ExtractData(UNESCAPE_HTML4.translate(extractString(content)));
         }
 
         final Document document = parser.getDocument();

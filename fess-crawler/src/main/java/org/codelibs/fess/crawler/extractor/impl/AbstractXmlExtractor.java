@@ -165,7 +165,7 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
                             ByteOrderMark.UTF_32BE, BOM_UTF_7)
                     .get()) {
                 final TextReadResult result = readAsString(bomStripped, enc);
-                final String content = UNESCAPE_HTML4.translate(result.content);
+                final String content = preprocessContent(result.content);
                 final ExtractData extractData = createExtractData(content);
                 if (result.truncated) {
                     extractData.putValue("truncated", "true");
@@ -191,6 +191,17 @@ public abstract class AbstractXmlExtractor extends AbstractExtractor {
         try (Reader reader = new InputStreamReader(in, TikaExtractor.decodeAs(charset))) {
             return readWithLimit(reader, maxTextLength);
         }
+    }
+
+    /**
+     * Converts the decoded document before it is passed to {@link #createExtractData(String)}. This implementation
+     * replaces HTML entity references with their characters.
+     *
+     * @param content The decoded document.
+     * @return The converted document.
+     */
+    protected String preprocessContent(final String content) {
+        return UNESCAPE_HTML4.translate(content);
     }
 
     /**

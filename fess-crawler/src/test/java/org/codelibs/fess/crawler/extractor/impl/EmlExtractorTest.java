@@ -19,6 +19,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -33,8 +34,10 @@ import org.codelibs.fess.crawler.container.StandardCrawlerContainer;
 import org.codelibs.fess.crawler.entity.ExtractData;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
+import org.codelibs.fess.crawler.exception.MimeTypeException;
 import org.codelibs.fess.crawler.extractor.Extractor;
 import org.codelibs.fess.crawler.extractor.ExtractorFactory;
+import org.codelibs.fess.crawler.helper.MimeTypeHelper;
 import org.codelibs.fess.crawler.helper.impl.MimeTypeHelperImpl;
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.Test;
@@ -1010,5 +1013,114 @@ public class EmlExtractorTest extends PlainTestCase {
         final String raw = "=?bogus-cs-9?B?dGVzdA==?=";
         final String result = emlExtractor.getDecodeText(raw);
         assertEquals(raw, result);
+    }
+
+    // --------------------------------------------------------------------
+    // Attachments without a filename and attached messages
+    // --------------------------------------------------------------------
+
+    private static InputStream toMultipart(final String... parts) {
+        final StringBuilder buf = new StringBuilder("From: sender@example.com\r\nSubject: test\r\nMIME-Version: 1.0\r\n");
+        buf.append("Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n");
+        for (final String part : parts) {
+            buf.append("--b\r\n").append(part).append("\r\n");
+        }
+        buf.append("--b--\r\n");
+        return new ByteArrayInputStream(buf.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static final String TEXT_PART = "Content-Type: text/plain; charset=UTF-8\r\n\r\nforwarded";
+
+    private static final String ORIGINAL_MESSAGE =
+            "From: origin@example.com\r\nSubject: original\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\noriginal text";
+
+    @Test
+    public void test_attachedMessageWithoutFilename_extractsBothTexts() throws Exception {
+        try (final InputStream in =
+                toMultipart(TEXT_PART, "Content-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n" + ORIGINAL_MESSAGE)) {
+            final String content = emlExtractor.getText(in, null).getContent();
+            assertTrue(content.contains("forwarded"));
+            assertTrue(content.contains("original text"));
+        }
+    }
+
+    @Test
+    public void test_attachedMessageWithFilename_recordsNameAndExtractsText() throws Exception {
+        try (final InputStream in = toMultipart(TEXT_PART,
+                "Content-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"original.eml\"\r\n\r\n" + ORIGINAL_MESSAGE)) {
+            final ExtractData data = emlExtractor.getText(in, null);
+            assertTrue(data.getContent().contains("original text"));
+            assertEquals("original.eml", data.getValues("attachmentNames")[0]);
+        }
+    }
+
+    @Test
+    public void test_attachedMessageOverDepthLimit_isSkipped() throws Exception {
+        emlExtractor.setMaxRecursionDepth(1);
+        try (final InputStream in =
+                toMultipart(TEXT_PART, "Content-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n" + ORIGINAL_MESSAGE)) {
+            final String content = emlExtractor.getText(in, null).getContent();
+            assertTrue(content.contains("forwarded"));
+            assertFalse(content.contains("original text"));
+        }
+    }
+
+    @Test
+    public void test_unreadableAttachedMessage_keepsBody() throws Exception {
+        try (final InputStream in = toMultipart(TEXT_PART,
+                "Content-Type: message/rfc822\r\nContent-Transfer-Encoding: x-unknown\r\nContent-Disposition: attachment\r\n\r\n"
+                        + ORIGINAL_MESSAGE)) {
+            assertTrue(emlExtractor.getText(in, null).getContent().contains("forwarded"));
+        }
+    }
+
+    @Test
+    public void test_attachmentWithoutFilename_usesDeclaredContentType() throws Exception {
+        final ExtractorFactory extractorFactory = emlExtractor.getExtractorFactory();
+        extractorFactory.addExtractor("text/plain", new TikaExtractor() {
+            @Override
+            public ExtractData getText(final InputStream in, final Map<String, String> params) {
+                return new ExtractData("declared as text");
+            }
+        });
+        try (final InputStream in =
+                toMultipart(TEXT_PART, "Content-Type: Text/Plain; charset=UTF-8\r\nContent-Disposition: attachment\r\n\r\nnote")) {
+            final String content = emlExtractor.getText(in, null).getContent();
+            assertTrue(content.contains("forwarded"));
+            assertTrue(content.contains("declared as text"));
+        }
+    }
+
+    @Test
+    public void test_inlinePartWithoutFilename_keepsBody() throws Exception {
+        try (final InputStream in =
+                toMultipart(TEXT_PART, "Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=")) {
+            assertTrue(emlExtractor.getText(in, null).getContent().contains("forwarded"));
+        }
+    }
+
+    @Test
+    public void test_attachmentFailure_keepsBody() throws Exception {
+        final ExtractorFactory extractorFactory = emlExtractor.getExtractorFactory();
+        final EmlExtractor extractor = new EmlExtractor() {
+            @Override
+            protected MimeTypeHelper getMimeTypeHelper() {
+                return new MimeTypeHelperImpl() {
+                    @Override
+                    public String getContentType(final InputStream is, final String filename) {
+                        throw new MimeTypeException("failed");
+                    }
+                };
+            }
+
+            @Override
+            protected ExtractorFactory getExtractorFactory() {
+                return extractorFactory;
+            }
+        };
+        try (final InputStream in = toMultipart(TEXT_PART,
+                "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\n\r\n%PDF")) {
+            assertTrue(extractor.getText(in, null).getContent().contains("forwarded"));
+        }
     }
 }

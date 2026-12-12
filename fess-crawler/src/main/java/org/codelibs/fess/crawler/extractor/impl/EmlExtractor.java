@@ -31,6 +31,7 @@ import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TimeZone;
@@ -453,7 +454,28 @@ public class EmlExtractor extends AbstractExtractor {
             throw new MaxLengthExceededException("EML part count exceeded: max=" + maxParts);
         }
 
-        // Treat explicitly-marked attachments as attachments regardless of mime type.
+        // A message is read here even when it is marked as an attachment, such as a forwarded one,
+        // so that the depth and part limits apply to it.
+        if (part.isMimeType("message/rfc822")) {
+            final boolean attached = Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition());
+            if (attached) {
+                recordAttachmentName(ctx, part);
+            }
+            try {
+                final Object content = part.getContent();
+                if (content instanceof Part) {
+                    extractBody((Part) content, ctx, depth + 1);
+                }
+            } catch (final MessagingException | IOException | RuntimeException e) {
+                if (!attached) {
+                    throw e;
+                }
+                logger.warn("Failed to extract an attached message.", e);
+            }
+            return;
+        }
+
+        // Treat other explicitly-marked attachments as attachments regardless of mime type.
         if (Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition())) {
             recordAttachment(ctx, part);
             return;
@@ -520,14 +542,6 @@ public class EmlExtractor extends AbstractExtractor {
             return;
         }
 
-        if (part.isMimeType("message/rfc822")) {
-            final Object content = part.getContent();
-            if (content instanceof Part) {
-                extractBody((Part) content, ctx, depth + 1);
-            }
-            return;
-        }
-
         // Anything else with a filename is an inline attachment-like part.
         recordAttachment(ctx, part);
     }
@@ -540,6 +554,13 @@ public class EmlExtractor extends AbstractExtractor {
      * @param part the attachment-like part
      */
     protected void recordAttachment(final BodyExtractionContext ctx, final Part part) {
+        recordAttachmentName(ctx, part);
+        if (part instanceof BodyPart) {
+            appendAttachment(ctx, (BodyPart) part);
+        }
+    }
+
+    private void recordAttachmentName(final BodyExtractionContext ctx, final Part part) {
         try {
             final String rawName = part.getFileName();
             if (!StringUtil.isEmpty(rawName)) {
@@ -552,9 +573,6 @@ public class EmlExtractor extends AbstractExtractor {
             if (logger.isDebugEnabled()) {
                 logger.debug("Failed to read attachment filename.", e);
             }
-        }
-        if (part instanceof BodyPart) {
-            appendAttachment(ctx, (BodyPart) part);
         }
     }
 
@@ -696,7 +714,8 @@ public class EmlExtractor extends AbstractExtractor {
 
     /**
      * Attempts to extract text from an attachment using a registered
-     * {@link Extractor} for its detected MIME type. All extraction failures —
+     * {@link Extractor} for the MIME type detected from its filename, or, without
+     * a filename, for its declared content type. All extraction failures —
      * including a nested extractor's own {@link MaxLengthExceededException} — are
      * logged and swallowed so that a single problematic attachment does not abort
      * extraction of the message body and remaining parts. The EML-level DoS bounds
@@ -711,7 +730,9 @@ public class EmlExtractor extends AbstractExtractor {
         final ExtractorFactory extractorFactory = getExtractorFactory();
         try {
             final String filename = getDecodeText(bodyPart.getFileName());
-            final String mimeType = mimeTypeHelper.getContentType(null, filename);
+            final String mimeType =
+                    StringUtil.isEmpty(filename) ? new ContentType(bodyPart.getContentType()).getBaseType().toLowerCase(Locale.ROOT)
+                            : mimeTypeHelper.getContentType(null, filename);
             if (mimeType != null) {
                 final Extractor extractor = extractorFactory.getExtractor(mimeType);
                 if (extractor != null) {
@@ -727,7 +748,9 @@ public class EmlExtractor extends AbstractExtractor {
                     }
                     try (final InputStream in = new LimitedInputStream(bodyPart.getInputStream(), sourceCapL)) {
                         final Map<String, String> map = new HashMap<>();
-                        map.put(ExtractData.RESOURCE_NAME_KEY, filename);
+                        if (!StringUtil.isEmpty(filename)) {
+                            map.put(ExtractData.RESOURCE_NAME_KEY, filename);
+                        }
                         final String content = extractor.getText(in, map).getContent();
                         if (content != null) {
                             appendBody(ctx, content);
@@ -746,7 +769,7 @@ public class EmlExtractor extends AbstractExtractor {
                     }
                 }
             }
-        } catch (final MessagingException e) {
+        } catch (final MessagingException | RuntimeException e) {
             if (logger.isDebugEnabled()) {
                 logger.debug("Exception in parsing BodyPart.", e);
             }

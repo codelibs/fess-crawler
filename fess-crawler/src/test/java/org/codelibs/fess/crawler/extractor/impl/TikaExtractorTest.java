@@ -799,9 +799,10 @@ public class TikaExtractorTest extends PlainTestCase {
         assertFalse(extractData.getContent().contains("Invoice"));
     }
 
-    // Tika 4.3 throws for an image that Tesseract cannot read (WebP), which failed the whole document
+    // Tika 4.3 refuses a WebP image in its OCR parser, so the image is decoded before it is handed over
     @Test
-    public void test_getTika_webp_ocrRejectsTheImage() throws Exception {
+    public void test_getTika_webp_ocr() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(new TesseractOCRParser().hasTesseract(), "tesseract is not installed");
         final TesseractOCRConfig config = new TesseractOCRConfig();
         config.setLanguage("eng");
         tikaExtractor.setTesseractOCRConfig(config);
@@ -809,8 +810,8 @@ public class TikaExtractorTest extends PlainTestCase {
         final ExtractData extractData = tikaExtractor.getText(in, null);
         CloseableUtil.closeQuietly(in);
         assertEquals("image/webp", extractData.getValues(ExtractData.CONTENT_TYPE)[0]);
-        assertFalse(extractData.getContent().contains("Invoice"));
-        // the metadata of the parse that the OCR parser rejected is not kept twice
+        assertTrue(extractData.getContent().contains("Invoice 2026"));
+        // the metadata is not kept twice
         for (final String key : extractData.getKeySet()) {
             Assertions.assertEquals(1, extractData.getValues(key).length, key);
         }

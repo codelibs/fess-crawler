@@ -754,6 +754,8 @@ public class FtpClient extends AbstractCrawlerClient {
 
         private String name;
 
+        private final String path;
+
         /**
          * Constructs a new FtpInfo from a URL string.
          * This constructor parses the URL and extracts the host, port, parent directory,
@@ -768,8 +770,13 @@ public class FtpClient extends AbstractCrawlerClient {
                 throw new CrawlingAccessException("FTP URI is blank. Please provide a valid FTP URI (ftp://...).");
             }
 
+            // Only the scheme and the authority are parsed as a URI. The path is made of file names, which may hold
+            // any character: java.net.URI would reject some of them and read '#' and '?' as delimiters.
+            final String url = normalize(s);
+            final int authorityStart = url.indexOf("://");
+            final int pathStart = authorityStart < 0 ? -1 : url.indexOf('/', authorityStart + 3);
             try {
-                uri = new URI(normalize(s).replace("%", "%25").replace(" ", "%20"));
+                uri = new URI((pathStart < 0 ? url : url.substring(0, pathStart)).replace("%", "%25").replace(" ", "%20"));
             } catch (final URISyntaxException e) {
                 throw new CrawlingAccessException("Invalid FTP URL: " + UserInfoUtil.removeUserInfo(s), e);
             }
@@ -779,7 +786,7 @@ public class FtpClient extends AbstractCrawlerClient {
                         + UserInfoUtil.removeUserInfo(s));
             }
 
-            final String path = uri.getPath();
+            path = pathStart < 0 ? uri.getPath() : url.substring(pathStart);
             if (path == null) {
                 parent = "/";
                 name = null;
@@ -878,7 +885,7 @@ public class FtpClient extends AbstractCrawlerClient {
          * @return The complete FTP URL
          */
         public String toUrl() {
-            return toUrl(uri.getPath());
+            return toUrl(path);
         }
 
         /**

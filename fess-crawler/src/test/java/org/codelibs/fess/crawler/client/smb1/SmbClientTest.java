@@ -776,4 +776,12 @@ public class SmbClientTest extends PlainTestCase {
         }
     }
 
+    @Test
+    public void test_getChildUrl_atSignInName() throws Exception {
+        for (final String url : new String[] { "smb1://server/share/plain.txt", "smb1://server/share/at@sign.txt",
+                "smb1://server/share/dir@1/file.txt" }) {
+            assertEquals(url, new SmbClient().getChildUrl(new SmbFile(url)));
+        }
+    }
+
 }

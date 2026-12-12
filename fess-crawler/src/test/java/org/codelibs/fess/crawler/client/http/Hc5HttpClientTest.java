@@ -15,11 +15,6 @@
  */
 package org.codelibs.fess.crawler.client.http;
 
-import java.util.concurrent.Future;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ExecutorService;
-import java.util.Collections;
-import java.util.ArrayList;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,8 +25,10 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -39,6 +36,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -2135,13 +2135,15 @@ public class Hc5HttpClientTest extends PlainTestCase {
     private static class SimpleHttpServer {
         private HttpServer http;
         private int boundPort;
+        private ExecutorService executor;
 
         void setHandler(final com.sun.net.httpserver.HttpHandler handler) throws IOException {
             http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             http.createContext("/", handler);
         }
 
-        void setExecutor(final java.util.concurrent.Executor executor) {
+        void setExecutor(final ExecutorService executor) {
+            this.executor = executor;
             http.setExecutor(executor);
         }
 
@@ -2152,6 +2154,9 @@ public class Hc5HttpClientTest extends PlainTestCase {
 
         void stop() {
             http.stop(0);
+            if (executor != null) {
+                executor.shutdownNow();
+            }
         }
 
         int port() {

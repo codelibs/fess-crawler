@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPOutputStream;
 
@@ -2048,6 +2049,48 @@ public class Hc5HttpClientTest extends PlainTestCase {
         @Override
         public void close() throws IOException {
             serverSocket.close();
+        }
+    }
+
+    @Test
+    public void test_doGet_redirectLocation() throws Exception {
+        final AtomicReference<String> location = new AtomicReference<>();
+        final SimpleHttpServer server = new SimpleHttpServer();
+        server.setHandler(exchange -> {
+            if ("/robots.txt".equals(exchange.getRequestURI().getPath())) {
+                exchange.sendResponseHeaders(404, -1);
+            } else {
+                exchange.getResponseHeaders().set("Location", location.get());
+                exchange.sendResponseHeaders(302, -1);
+            }
+            exchange.close();
+        });
+        server.start();
+
+        final String base = "http://127.0.0.1:" + server.port();
+        final String[][] expectations = { //
+                { "next.html", base + "/dir/next.html" }, //
+                { "../x", base + "/x" }, //
+                { "../../x", base + "/x" }, //
+                { "./a/./b/../c", base + "/dir/a/c" }, //
+                { "..", base + "/" }, //
+                { "/a/../../b", base + "/b" }, //
+                { "?a=1", base + "/dir/page?a=1" }, //
+                { "//other.example/x", "http://other.example/x" }, //
+                { "/t-frag#section", base + "/t-frag" }, //
+                { "next.html#section", base + "/dir/next.html" }, //
+                { "#section", base + "/dir/page?q=1" }, //
+                // an absolute location is not parsed: only its fragment is removed
+                { "http://other.example/a/../b?x=1|2#section", "http://other.example/a/../b?x=1|2" }, //
+        };
+        try {
+            for (final String[] expectation : expectations) {
+                location.set(expectation[0]);
+                final ResponseData responseData = httpClient.doGet(base + "/dir/page?q=1");
+                assertEquals(expectation[1], responseData.getRedirectLocation());
+            }
+        } finally {
+            server.stop();
         }
     }
 

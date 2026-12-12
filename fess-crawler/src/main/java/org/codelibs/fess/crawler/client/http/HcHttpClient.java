@@ -17,12 +17,17 @@ package org.codelibs.fess.crawler.client.http;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.apache.commons.io.input.BoundedInputStream;
+import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.crawler.client.AbstractCrawlerClient;
+import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 
 /**
@@ -60,6 +65,12 @@ import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
  * @author shinsuke
  */
 public abstract class HcHttpClient extends AbstractCrawlerClient {
+
+    /** Matches the scheme of an absolute URL. */
+    private static final Pattern SCHEME_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:");
+
+    /** Matches the ".." segments which resolving a reference leaves above the root of a URL. */
+    private static final Pattern ABOVE_ROOT_PATTERN = Pattern.compile("^([^/?#]+//[^/?#]*)(?:/\\.\\.)+(?:/|(?=[?#])|$)");
 
     /** Property name for connection timeout setting */
     public static final String CONNECTION_TIMEOUT_PROPERTY = "connectionTimeout";
@@ -308,5 +319,49 @@ public abstract class HcHttpClient extends AbstractCrawlerClient {
             return host.startsWith(pattern.substring(0, pattern.length() - 1));
         }
         return host.equals(pattern);
+    }
+
+    /**
+     * Returns the redirect location for a Location header. The fragment is removed, as it is for a link. A reference
+     * without a scheme is resolved against the request URL (RFC 9110). An absolute URL is otherwise returned as it is,
+     * without parsing it.
+     *
+     * @param url The request URL
+     * @param location The location header value
+     * @return The redirect location
+     */
+    protected static String resolveRedirectLocation(final String url, final String location) {
+        final int fragment = location.indexOf('#');
+        final String reference = fragment < 0 ? location : location.substring(0, fragment);
+        if (SCHEME_PATTERN.matcher(reference).lookingAt()) {
+            return reference;
+        }
+        return constructRedirectLocation(url, reference);
+    }
+
+    /**
+     * Constructs the redirect location from a base URL and location header.
+     *
+     * @param url The base URL
+     * @param location The location header value
+     * @return The constructed redirect location
+     */
+    protected static String constructRedirectLocation(final String url, final String location) {
+        try {
+            URI uri = new URI(url);
+            if (StringUtil.isNotEmpty(location)) {
+                final String reference = location.replace(" ", "%20");
+                if (reference.startsWith("?")) {
+                    // URI#resolve would drop the last segment of the path
+                    final int query = url.indexOf('?');
+                    uri = new URI((query < 0 ? url : url.substring(0, query)) + reference);
+                } else {
+                    uri = uri.resolve(reference);
+                }
+            }
+            return ABOVE_ROOT_PATTERN.matcher(uri.normalize().toASCIIString()).replaceFirst("$1/");
+        } catch (final URISyntaxException e) {
+            throw new CrawlingAccessException(e);
+        }
     }
 }

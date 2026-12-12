@@ -407,8 +407,7 @@ public class SmbClient extends AbstractCrawlerClient {
                     final SmbFile[] files = file.listFiles();
                     if (files != null) {
                         for (final SmbFile f : files) {
-                            final String chileUri = f.toString();
-                            requestDataSet.add(RequestDataBuilder.newRequestData().get().url(chileUri).build());
+                            requestDataSet.add(RequestDataBuilder.newRequestData().get().url(getChildUrl(f)).build());
                         }
                     }
                 }
@@ -650,4 +649,16 @@ public class SmbClient extends AbstractCrawlerClient {
     public void setSmbAuthenticationHolder(final SmbAuthenticationHolder smbAuthenticationHolder) {
         this.smbAuthenticationHolder = smbAuthenticationHolder;
     }
+
+    /**
+     * Returns the URL of a file listed in a directory. {@code SmbFile#toString()} is not it: it masks what looks like a
+     * password, which turns the URL of a file named with {@code @} into one that cannot be crawled.
+     *
+     * @param file the listed file
+     * @return the URL of the file
+     */
+    protected String getChildUrl(final SmbFile file) {
+        return file.getURL().toExternalForm();
+    }
+
 }

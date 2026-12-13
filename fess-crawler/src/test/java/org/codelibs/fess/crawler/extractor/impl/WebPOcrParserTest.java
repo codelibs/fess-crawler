@@ -30,6 +30,7 @@ import javax.imageio.ImageIO;
 import org.apache.tika.io.TikaInputStream;
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 public class WebPOcrParserTest extends PlainTestCase {
 
@@ -105,6 +106,8 @@ public class WebPOcrParserTest extends PlainTestCase {
     }
 
     @Test
+    // fails instead of hanging if the wait cannot be interrupted
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     public void test_writePng_interruptedWhileWaiting() throws Exception {
         final byte[] data = read();
         final Path png = Files.createTempFile("webp", ".png");

@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -198,6 +199,49 @@ public class Hc5HttpClientTest extends PlainTestCase {
 
             assertEquals(Collections.emptyList(), getConcurrently(base + "/page"));
         } finally {
+            server.stop();
+        }
+    }
+
+    // the client keeps the host of a request in its context until the response arrives, so another request
+    // which is sent in the meantime must not change the host of the cookie
+    @Test
+    public void test_doGet_cookieKeepsItsHost_overlappingRequests() throws Exception {
+        final CountDownLatch firstReceived = new CountDownLatch(1);
+        final CountDownLatch secondReceived = new CountDownLatch(1);
+        final SimpleHttpServer server = new SimpleHttpServer();
+        server.setHandler(exchange -> {
+            if ("/first".equals(exchange.getRequestURI().getPath())) {
+                firstReceived.countDown();
+                try {
+                    secondReceived.await(10, TimeUnit.SECONDS);
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                exchange.getResponseHeaders().add("Set-Cookie", "session=first; Path=/");
+            } else {
+                secondReceived.countDown();
+            }
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, 2);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("ok".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.setExecutor(Executors.newFixedThreadPool(2));
+        server.start();
+        final ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            final Future<Integer> first =
+                    executor.submit(() -> httpClient.doGet("http://127.0.0.1:" + server.port() + "/first").getHttpStatusCode());
+            assertTrue(firstReceived.await(10, TimeUnit.SECONDS));
+            assertEquals(200, httpClient.doGet("http://localhost:" + server.port() + "/second").getHttpStatusCode());
+            assertEquals(Integer.valueOf(200), first.get(30, TimeUnit.SECONDS));
+
+            assertEquals(Arrays.asList("127.0.0.1"),
+                    httpClient.cookieStore.getCookies().stream().map(cookie -> cookie.getDomain()).toList());
+        } finally {
+            executor.shutdownNow();
             server.stop();
         }
     }

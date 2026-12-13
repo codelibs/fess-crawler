@@ -212,6 +212,9 @@ public class Hc5HttpClient extends HcHttpClient {
     /** HTTP client context for requests */
     protected HttpClientContext httpClientContext = HttpClientContext.create();
 
+    /** The context of the requests of each thread, taken over from {@link #httpClientContext}. */
+    private final ThreadLocal<HttpClientContext> requestContext = ThreadLocal.withInitial(this::createRequestContext);
+
     /** Proxy host name */
     protected String proxyHost;
 
@@ -922,11 +925,10 @@ public class Hc5HttpClient extends HcHttpClient {
      * The body of a 2xx response is read up to the maximum length for {@code text/plain}.
      * <p>
      * The request runs in a fresh {@link HttpClientContext} that carries over only the auth cache and the credentials
-     * provider of the shared {@link #httpClientContext}. Its cookie store is the shared context's, which is null until
-     * the first request and then the client's default store, so cookies come from the store set on the builder
-     * either way. A fresh context is used because HttpClient 5 writes a request's own {@link RequestConfig} into the
-     * context the request runs in: in the shared context, the redirects-disabled configuration of this request would
-     * replace the default one for every later request of this client.
+     * provider of the shared {@link #httpClientContext}. The client puts its default cookie store into a context which
+     * has none, so cookies come from the store set on the builder. A fresh context is used because HttpClient 5 writes
+     * a request's own {@link RequestConfig} into the context the request runs in: in a context kept for later requests,
+     * the redirects-disabled configuration of this request would replace the default one.
      * </p>
      *
      * @param robotsTxtUrl The robots.txt URL
@@ -1364,7 +1366,22 @@ public class Hc5HttpClient extends HcHttpClient {
      * @throws IOException If an I/O error occurs
      */
     protected ClassicHttpResponse executeHttpClient(final ClassicHttpRequest httpRequest) throws IOException {
-        return httpClient.executeOpen(null, httpRequest, httpClientContext);
+        return httpClient.executeOpen(null, httpRequest, requestContext.get());
+    }
+
+    /**
+     * Creates the context which the requests of one thread run in. A context holds the state of the authentication
+     * exchange and of the request being executed, so the threads sharing this client must not share it. It takes the
+     * auth cache, the credentials provider and the cookie store of {@link #httpClientContext}.
+     *
+     * @return A new context
+     */
+    protected HttpClientContext createRequestContext() {
+        final HttpClientContext context = HttpClientContext.create();
+        context.setAuthCache(httpClientContext.getAuthCache());
+        context.setCredentialsProvider(httpClientContext.getCredentialsProvider());
+        context.setCookieStore(httpClientContext.getCookieStore());
+        return context;
     }
 
     /**
@@ -1623,7 +1640,8 @@ public class Hc5HttpClient extends HcHttpClient {
     }
 
     /**
-     * Sets the HTTP client context for requests.
+     * Sets the HTTP client context for requests. Set it before the first request: a thread keeps the context which it
+     * has taken over from the previous one.
      *
      * @param httpClientContext The HTTP client context
      */

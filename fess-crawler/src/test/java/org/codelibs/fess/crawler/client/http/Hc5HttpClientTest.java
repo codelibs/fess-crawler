@@ -25,8 +25,10 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -34,6 +36,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -124,6 +130,162 @@ public class Hc5HttpClientTest extends PlainTestCase {
             assertEquals(200, responseData.getHttpStatusCode());
         } finally {
             server.stop();
+        }
+    }
+
+    // the crawler threads of a crawling config share one client, and each of their requests has to be authenticated
+    @Test
+    public void test_doGet_proxyAuthentication_concurrentRequests() throws Exception {
+        final SimpleHttpServer server = startBasicAuthServer("Proxy-Authorization", "Proxy-Authenticate", 407);
+        try {
+            final Map<String, Object> params = new HashMap<>();
+            params.put(HcHttpClient.PROXY_HOST_PROPERTY, "127.0.0.1");
+            params.put(HcHttpClient.PROXY_PORT_PROPERTY, server.port());
+            params.put(HcHttpClient.PROXY_CREDENTIALS_PROPERTY,
+                    new org.apache.hc.client5.http.auth.UsernamePasswordCredentials("user", "pass".toCharArray()));
+            httpClient.setInitParameterMap(params);
+
+            assertEquals(Collections.emptyList(), getConcurrently("http://target.invalid/page"));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void test_doGet_basicAuthentication_concurrentRequests() throws Exception {
+        final SimpleHttpServer server = startBasicAuthServer("Authorization", "WWW-Authenticate", 401);
+        try {
+            final Map<String, Object> params = new HashMap<>();
+            params.put(HcHttpClient.AUTHENTICATIONS_PROPERTY,
+                    new Hc5Authentication[] { new Hc5Authentication(new org.apache.hc.client5.http.auth.AuthScope(null, -1),
+                            new org.apache.hc.client5.http.auth.UsernamePasswordCredentials("user", "pass".toCharArray()), null) });
+            httpClient.setInitParameterMap(params);
+
+            assertEquals(Collections.emptyList(), getConcurrently("http://127.0.0.1:" + server.port() + "/page"));
+        } finally {
+            server.stop();
+        }
+    }
+
+    // a form login runs while the client is initialized, and the requests of every thread need its session
+    @Test
+    public void test_doGet_formAuthentication_concurrentRequests() throws Exception {
+        final SimpleHttpServer server = new SimpleHttpServer();
+        server.setHandler(exchange -> {
+            final boolean login = "/login".equals(exchange.getRequestURI().getPath());
+            final String cookie = exchange.getRequestHeaders().getFirst("Cookie");
+            final boolean authorized = login || cookie != null && cookie.contains("session=ok");
+            if (login) {
+                exchange.getResponseHeaders().add("Set-Cookie", "session=ok; Path=/");
+            }
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(authorized ? 200 : 403, 2);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("ok".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.setExecutor(Executors.newFixedThreadPool(8));
+        server.start();
+        try {
+            final String base = "http://127.0.0.1:" + server.port();
+            final Map<String, String> formParams = new HashMap<>();
+            formParams.put("login_method", "POST");
+            formParams.put("login_url", base + "/login");
+            final Map<String, Object> params = new HashMap<>();
+            params.put(HcHttpClient.AUTHENTICATIONS_PROPERTY,
+                    new Hc5Authentication[] { new Hc5Authentication(new org.apache.hc.client5.http.auth.AuthScope(null, -1),
+                            new org.apache.hc.client5.http.auth.UsernamePasswordCredentials("user", "pass".toCharArray()),
+                            new org.codelibs.fess.crawler.client.http.form.Hc5FormScheme(formParams)) });
+            httpClient.setInitParameterMap(params);
+
+            assertEquals(Collections.emptyList(), getConcurrently(base + "/page"));
+        } finally {
+            server.stop();
+        }
+    }
+
+    // the client keeps the host of a request in its context until the response arrives, so another request
+    // which is sent in the meantime must not change the host of the cookie
+    @Test
+    public void test_doGet_cookieKeepsItsHost_overlappingRequests() throws Exception {
+        final CountDownLatch firstReceived = new CountDownLatch(1);
+        final CountDownLatch secondReceived = new CountDownLatch(1);
+        final SimpleHttpServer server = new SimpleHttpServer();
+        server.setHandler(exchange -> {
+            if ("/first".equals(exchange.getRequestURI().getPath())) {
+                firstReceived.countDown();
+                try {
+                    secondReceived.await(10, TimeUnit.SECONDS);
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                exchange.getResponseHeaders().add("Set-Cookie", "session=first; Path=/");
+            } else {
+                secondReceived.countDown();
+            }
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, 2);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("ok".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.setExecutor(Executors.newFixedThreadPool(2));
+        server.start();
+        final ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            final Future<Integer> first =
+                    executor.submit(() -> httpClient.doGet("http://127.0.0.1:" + server.port() + "/first").getHttpStatusCode());
+            assertTrue(firstReceived.await(10, TimeUnit.SECONDS));
+            assertEquals(200, httpClient.doGet("http://localhost:" + server.port() + "/second").getHttpStatusCode());
+            assertEquals(Integer.valueOf(200), first.get(30, TimeUnit.SECONDS));
+
+            assertEquals(Arrays.asList("127.0.0.1"),
+                    httpClient.cookieStore.getCookies().stream().map(cookie -> cookie.getDomain()).toList());
+        } finally {
+            executor.shutdownNow();
+            server.stop();
+        }
+    }
+
+    private SimpleHttpServer startBasicAuthServer(final String requestHeader, final String challengeHeader, final int status)
+            throws IOException {
+        final String expected = "Basic " + Base64.getEncoder().encodeToString("user:pass".getBytes(StandardCharsets.UTF_8));
+        final SimpleHttpServer server = new SimpleHttpServer();
+        server.setHandler(exchange -> {
+            final boolean authorized = expected.equals(exchange.getRequestHeaders().getFirst(requestHeader));
+            if (!authorized) {
+                exchange.getResponseHeaders().add(challengeHeader, "Basic realm=\"test\"");
+            }
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(authorized ? 200 : status, 2);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("ok".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.setExecutor(Executors.newFixedThreadPool(8));
+        server.start();
+        return server;
+    }
+
+    /** Requests the URL many times from several threads and returns the statuses which are not 200. */
+    private List<Integer> getConcurrently(final String url) throws Exception {
+        final ExecutorService executor = Executors.newFixedThreadPool(8);
+        try {
+            final List<Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < 400; i++) {
+                final String target = url + i;
+                futures.add(executor.submit(() -> httpClient.doGet(target).getHttpStatusCode()));
+            }
+            final List<Integer> failed = new ArrayList<>();
+            for (final Future<Integer> future : futures) {
+                final Integer status = future.get();
+                if (status != 200) {
+                    failed.add(status);
+                }
+            }
+            return failed;
+        } finally {
+            executor.shutdownNow();
         }
     }
 
@@ -2097,10 +2259,16 @@ public class Hc5HttpClientTest extends PlainTestCase {
     private static class SimpleHttpServer {
         private HttpServer http;
         private int boundPort;
+        private ExecutorService executor;
 
         void setHandler(final com.sun.net.httpserver.HttpHandler handler) throws IOException {
             http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             http.createContext("/", handler);
+        }
+
+        void setExecutor(final ExecutorService executor) {
+            this.executor = executor;
+            http.setExecutor(executor);
         }
 
         void start() {
@@ -2110,6 +2278,9 @@ public class Hc5HttpClientTest extends PlainTestCase {
 
         void stop() {
             http.stop(0);
+            if (executor != null) {
+                executor.shutdownNow();
+            }
         }
 
         int port() {

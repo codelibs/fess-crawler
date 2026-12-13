@@ -289,8 +289,9 @@ public class FileSystemClient extends AbstractCrawlerClient {
     /**
      * Builds the URL of a file, with non-ASCII characters percent-encoded as UTF-8.
      *
-     * <p>{@link URI#toASCIIString()} is not used because it applies Unicode NFC normalization,
-     * which names a different file where the file system keeps names as they are.</p>
+     * <p>{@link URI#toASCIIString()} applies Unicode NFC normalization. Its result is returned only
+     * where it opens the same file, so that such a URL does not change. Otherwise, as on a file
+     * system that keeps names as they are, the name is encoded without normalization.</p>
      *
      * @param file the file
      * @return the file URL
@@ -305,7 +306,17 @@ public class FileSystemClient extends AbstractCrawlerClient {
                 buf.append('%').append(HEX_FORMAT.toHexDigits(b));
             }
         }
-        return buf.toString();
+        final String exactUrl = buf.toString();
+        try {
+            // keep the NFC url where the file system opens the same file under it
+            final String nfcUrl = file.toURI().toASCIIString();
+            if (!nfcUrl.equals(exactUrl) && Files.isSameFile(new File(new URI(nfcUrl)).toPath(), file.toPath())) {
+                return nfcUrl;
+            }
+        } catch (final IOException | URISyntaxException | RuntimeException e) {
+            logger.debug("Not found under the NFC name: file={}", file.getAbsolutePath(), e);
+        }
+        return exactUrl;
     }
 
     /**

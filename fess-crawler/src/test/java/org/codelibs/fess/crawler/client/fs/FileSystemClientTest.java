@@ -619,6 +619,35 @@ public class FileSystemClientTest extends PlainTestCase {
     }
 
     @Test
+    public void test_toFileUrl_nfcUrlWhereItOpensTheSameFile() throws Exception {
+        final File dir = tempDir();
+        final File nfdFile = new File(dir, "\u304B\u3099.txt");
+        Files.writeString(nfdFile.toPath(), "x");
+        final File nfcFile = new File(dir, "\u304C.txt");
+        if (!nfcFile.exists()) {
+            // the file system keeps the names apart, so make the NFC name the same file
+            Files.createLink(nfcFile.toPath(), nfdFile.toPath());
+        }
+        final String url = fsClient.toFileUrl(nfdFile);
+        assertEquals("/%E3%81%8C.txt", url.substring(url.lastIndexOf('/')));
+    }
+
+    @Test
+    public void test_toFileUrl_exactUrlWhereTheNfcNameIsAnotherFile() throws Exception {
+        final File dir = tempDir();
+        final File nfdFile = new File(dir, "\u304B\u3099.txt");
+        Files.writeString(nfdFile.toPath(), "x");
+        final File nfcFile = new File(dir, "\u304C.txt");
+        if (nfcFile.exists()) {
+            // the file system opens the NFD file under either name
+            return;
+        }
+        Files.writeString(nfcFile.toPath(), "y");
+        final String url = fsClient.toFileUrl(nfdFile);
+        assertEquals("/%E3%81%8B%E3%82%99.txt", url.substring(url.lastIndexOf('/')));
+    }
+
+    @Test
     public void test_preprocessUri_supplementaryCharacter() {
         assertEquals("file:///tmp/%F0%A0%AE%9F/a%20b", new FileSystemClient().preprocessUri("/tmp/\uD842\uDF9F/a b"));
     }

@@ -15,6 +15,9 @@
  */
 package org.codelibs.fess.crawler.extractor.impl;
 
+import java.util.List;
+import java.util.HashMap;
+import java.util.ArrayList;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -59,6 +62,8 @@ public class EmlExtractorTest extends PlainTestCase {
 
     public EmlExtractor emlExtractor;
 
+    private ExtractorFactory extractorFactory;
+
     @Override
     protected void setUp(final TestInfo testInfo) throws Exception {
         super.setUp(testInfo);
@@ -71,6 +76,45 @@ public class EmlExtractorTest extends PlainTestCase {
                     factory.addExtractor("application/pdf", tikaExtractor);
                 });
         emlExtractor = container.getComponent("emlExtractor");
+        extractorFactory = container.getComponent("extractorFactory");
+    }
+
+    @Test
+    public void test_getText_passesTheParametersToAnAttachment() throws Exception {
+        final List<Map<String, String>> received = new ArrayList<>();
+        extractorFactory.addExtractor("image/png", (in, params) -> {
+            received.add(params);
+            return new ExtractData("attached");
+        });
+        final MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+        final MimeBodyPart attachment = new MimeBodyPart();
+        attachment.setContent(new byte[] { 1 }, "image/png");
+        attachment.setFileName("a.png");
+        final MimeMultipart multipart = new MimeMultipart();
+        multipart.addBodyPart(attachment);
+        message.setContent(multipart);
+        message.saveChanges();
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        message.writeTo(out);
+
+        final Map<String, String> params = new HashMap<>();
+        params.put("tika.tesseract.config", "tesseract.properties");
+        params.put(ExtractData.URL, "file:/mail.eml");
+        params.put(ExtractData.RESOURCE_NAME_KEY, "mail.eml");
+        params.put(ExtractData.CONTENT_TYPE, "message/rfc822");
+        params.put(ExtractData.CONTENT_ENCODING, "ISO-2022-JP");
+        final ExtractData data = emlExtractor.getText(new ByteArrayInputStream(out.toByteArray()), params);
+
+        assertTrue(data.getContent().contains("attached"));
+        assertEquals(1, received.size());
+        final Map<String, String> attachmentParams = received.get(0);
+        // the settings of the crawl reach the attachment
+        assertEquals("tesseract.properties", attachmentParams.get("tika.tesseract.config"));
+        assertEquals("file:/mail.eml", attachmentParams.get(ExtractData.URL));
+        // what describes the message itself does not
+        assertEquals("a.png", attachmentParams.get(ExtractData.RESOURCE_NAME_KEY));
+        assertFalse(attachmentParams.containsKey(ExtractData.CONTENT_TYPE));
+        assertFalse(attachmentParams.containsKey(ExtractData.CONTENT_ENCODING));
     }
 
     @Test

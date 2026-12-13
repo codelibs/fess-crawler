@@ -52,6 +52,7 @@ import org.codelibs.fess.crawler.util.UserInfoUtil;
 import com.google.api.gax.paging.Page;
 import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.NoCredentials;
+import com.google.cloud.ServiceOptions;
 import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
@@ -142,7 +143,9 @@ public class GcsClient extends AbstractCrawlerClient {
         final String endpoint = getInitParameter("endpoint", null, String.class);
         if (StringUtil.isNotBlank(endpoint)) {
             // For fake-gcs-server or custom endpoint
-            builder.setHost(endpoint);
+            // Through ServiceOptions.Builder: google-cloud-storage 2.80 overrides setHost in StorageOptions.Builder, and a
+            // call bound to that override fails with NoSuchMethodError against an older library carried by the plugin.
+            ((ServiceOptions.Builder<?, ?, ?>) builder).setHost(endpoint);
             builder.setCredentials(NoCredentials.getInstance());
             if (logger.isDebugEnabled()) {
                 logger.debug("Using custom GCS endpoint: {}", endpoint);

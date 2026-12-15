@@ -15,6 +15,13 @@
  */
 package org.codelibs.fess.crawler.extractor.impl;
 
+import org.apache.tika.sax.XHTMLContentHandler;
+import org.xml.sax.SAXException;
+import org.xml.sax.ContentHandler;
+import org.apache.tika.mime.MediaType;
+import org.apache.tika.exception.TikaException;
+import java.util.Set;
+import java.util.Collections;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -93,6 +100,47 @@ public class TikaExtractorTest extends PlainTestCase {
         ;
 
         tikaExtractor = container.getComponent("tikaExtractor");
+    }
+
+    @Test
+    public void test_getText_retryWithoutTheOcr_whenTheImageIsRejected() {
+        // Tika 4.3 throws this from the OCR parser for an image that Tesseract cannot read
+        tikaExtractor.parser = new AbstractParserStub() {
+            private int count;
+
+            @Override
+            public void parse(final TikaInputStream stream, final ContentHandler handler, final Metadata metadata,
+                    final ParseContext context) throws TikaException, SAXException {
+                if (count++ == 0) {
+                    metadata.add("dc:title", "of the failed parse");
+                    throw new TikaException("TesseractOCRParser input is not an image tesseract accepts");
+                }
+                metadata.add("dc:title", "of the retry");
+                final XHTMLContentHandler xhtml = new XHTMLContentHandler(handler, metadata);
+                xhtml.startDocument();
+                xhtml.element("p", "retried");
+                xhtml.endDocument();
+            }
+        };
+        final Map<String, String> params = new HashMap<>();
+        params.put(ExtractData.RESOURCE_NAME_KEY, "a.png");
+        params.put(ExtractData.CONTENT_TYPE, "image/png");
+
+        final ExtractData extractData = tikaExtractor.getText(new ByteArrayInputStream(new byte[] { 1 }), params);
+
+        assertEquals("retried", extractData.getContent().trim());
+        // the values of the parse that failed are dropped
+        assertEquals(1, extractData.getValues("dc:title").length);
+        assertEquals("of the retry", extractData.getValues("dc:title")[0]);
+    }
+
+    private abstract static class AbstractParserStub implements Parser {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Set<MediaType> getSupportedTypes(final ParseContext context) {
+            return Collections.singleton(MediaType.image("png"));
+        }
     }
 
     @Test

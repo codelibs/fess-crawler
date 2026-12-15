@@ -661,7 +661,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     }
                 }
 
-                final Metadata metadata = createMetadata(resourceName, contentType, contentEncoding, password);
+                final Metadata firstMetadata = createMetadata(resourceName, contentType, contentEncoding, password);
+                // the metadata that is reported, which is replaced when the document is parsed again without the OCR
+                Metadata metadata = firstMetadata;
                 parsedMetadata[0] = metadata;
 
                 final ParseContext parseContext = createParseContext(parser, params);
@@ -670,7 +672,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                 try {
                     content = getContent(writer -> {
                         try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
-                            parser.parse(in, new BodyContentHandler(writer), metadata, parseContext);
+                            parser.parse(in, new BodyContentHandler(writer), firstMetadata, parseContext);
                         }
                     }, normalizeText, resourceName);
                 } catch (final TikaException e) {
@@ -684,19 +686,13 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     }
                     final ParseContext skipOcrParseContext = createParseContext(parser, params);
                     skipOcrParseContext.set(TesseractOCRConfig.class, SKIP_OCR_CONFIG);
-                    // the metadata of the parse that failed would be kept twice, as the parsers add values to it
-                    final Metadata initialMetadata = createMetadata(resourceName, contentType, contentEncoding, password);
-                    for (final String name : metadata.names()) {
-                        metadata.remove(name);
-                    }
-                    for (final String name : initialMetadata.names()) {
-                        for (final String value : initialMetadata.getValues(name)) {
-                            metadata.add(name, value);
-                        }
-                    }
+                    // a new metadata, as the parsers add values and the ones of the parse that failed would be kept twice
+                    final Metadata retryMetadata = createMetadata(resourceName, contentType, contentEncoding, password);
+                    metadata = retryMetadata;
+                    parsedMetadata[0] = retryMetadata;
                     content = getContent(writer -> {
                         try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
-                            parser.parse(in, new BodyContentHandler(writer), metadata, skipOcrParseContext);
+                            parser.parse(in, new BodyContentHandler(writer), retryMetadata, skipOcrParseContext);
                         }
                     }, normalizeText, resourceName);
                 }

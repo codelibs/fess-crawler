@@ -133,6 +133,7 @@ public class EmlExtractor extends AbstractExtractor {
             final Session mailSession = Session.getInstance(props, null);
             final MimeMessage message = new MimeMessage(mailSession, limited);
             final BodyExtractionContext ctx = new BodyExtractionContext();
+            ctx.params = params;
             extractBody(message, ctx, 0);
             final ExtractData data = new ExtractData(ctx.body.toString());
             final Enumeration<Header> headers = message.getAllHeaders();
@@ -755,6 +756,13 @@ public class EmlExtractor extends AbstractExtractor {
                     }
                     try (final InputStream in = new LimitedInputStream(bodyPart.getInputStream(), sourceCapL)) {
                         final Map<String, String> map = new HashMap<>();
+                        if (ctx.params != null) {
+                            // the settings of the crawl apply to the attachments too, but these describe the message itself
+                            map.putAll(ctx.params);
+                            map.remove(ExtractData.RESOURCE_NAME_KEY);
+                            map.remove(ExtractData.CONTENT_TYPE);
+                            map.remove(ExtractData.CONTENT_ENCODING);
+                        }
                         if (!StringUtil.isEmpty(filename)) {
                             map.put(ExtractData.RESOURCE_NAME_KEY, filename);
                         }
@@ -859,6 +867,9 @@ public class EmlExtractor extends AbstractExtractor {
 
         /** UTF-8 bytes already appended to {@link #body}. */
         protected long bodyBytes;
+
+        /** The parameters of the message, or null if there are none. */
+        protected Map<String, String> params;
 
         /** Decoded attachment filenames. */
         protected List<String> attachmentNames = new ArrayList<>();

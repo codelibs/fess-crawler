@@ -30,6 +30,7 @@ import org.codelibs.fess.crawler.exception.UnsupportedExtractException;
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * @author shinsuke
@@ -326,5 +327,105 @@ public class PsExtractorTest extends PlainTestCase {
         } finally {
             CloseableUtil.closeQuietly(in);
         }
+    }
+
+    @Test
+    public void test_getText_pdfShowOperators() {
+        final String ps = "%!PS\nBT\n[(Lo)-0.98(r)6.0(e)-1.01(m i)2.99(p)5.01(s)2.01(u)7.01(m.)]TJ\n(Second line)Tj\nET\n";
+        assertEquals("Lorem ipsum. Second line", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_tjUsesOnlyTheLastArray() {
+        final String ps = "%!PS\n(before) [1 0 0 1 0 0] [(in)-10(side)] TJ\n[(next)] TJ\n";
+        assertEquals("inside next", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_tjDropsControlCharacters() {
+        // Glyph ids of an embedded subset font are not text.
+        final String ps = "%!PS\n(Text)Tj\n<0800010203040501>Tj\n[<0F0607090A0B0C0D>] TJ\n(More)Tj\n";
+        assertEquals("Text More", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_skipsInlineImageData() {
+        final String ps = "%!PS\n" + "BI\n/IM true\n/W 8\n/H 8\n/BPC 1\n/F[/A85\n/CCF]\n" //
+                + "ID\n-D7(mh9%QaVo(-l\n[<{%o6X#jr~>\nEI\n" //
+                + "(After image) show\n";
+        assertEquals("After image", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_skipsFilteredStream() {
+        final String ps = "%!PS\n" + "26 0 obj\n<</Filter[/ASCII85Decode\n/LZWDecode]\n/DecodeParms<</EarlyChange 0>>/Length 30>>stream\n" //
+                + "J,f(Ql#%Ttr(J,fS<b~>\nendstream\nendobj\n" //
+                + "(After stream) show\n";
+        assertEquals("After stream", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_ps2writeStylePage() {
+        final String ps = "%!PS-Adobe-3.0\n%%Creator: ps2write\n%%BeginProlog\n" //
+                + "/Tj{//ShowText exec}bind def\n/BI{<<}bind def\n/ID{>>}bind def\n%%EndProlog\n" //
+                + "7 0 obj\n<</Length 40>>stream\nBI\n/F[/A85\n/CCF]\nID\n(9jqo^BlbD-%~>\nEI\nendstream\nendobj\n" //
+                + "8 0 obj\n<</Filter/ASCII85Decode/Length 20>>stream\n9jqo(^Blb%~>\nendstream\nendobj\n" //
+                + "5 0 obj\n<</Length 80>>stream\nq BT\n/R8 10.5 Tf\n[(Page)-250.5( text)]TJ\n(here)Tj\nET Q\nendstream\nendobj\n" //
+                + "%%EOF\n";
+        assertEquals("Page text here", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_keywordsInStringsAreNotSkipped() {
+        final String ps = "%!PS\n/Filter (BI /A85 ID ~> obj >>stream\nendstream) show (next) show\n";
+        assertEquals("BI /A85 ID ~> obj >>stream\nendstream next", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_streamAndIdAsProcedureNames() {
+        final String ps = "%!PS\n/ID { } def\n/stream { } def\nID\n(one) show\nstream\n(two) show\n~>\n(three) show\nendstream\n";
+        assertEquals("one two three", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_streamNotFollowingDictionaryIsNotSkipped() {
+        final String ps = "%!PS\n/Filter { } def\nstream\n(one) show\nendstream\n";
+        assertEquals("one", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_unfilteredStreamAfterFilteredObject() {
+        final String ps = "%!PS\n1 0 obj\n<</Filter/FlateDecode>>\nendobj\n2 0 obj\n<<>>stream\n(one)Tj\nendstream\n";
+        assertEquals("one", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_inlineImageWithoutAscii85IsNotSkipped() {
+        final String ps = "%!PS\nBI /W 1 ID x EI\n(one) show\nBI /F/A85 ID abc~> EI\n(two) show\n";
+        assertEquals("one two", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_unterminatedBinaryData() {
+        // Without a terminator nothing is skipped.
+        assertEquals("one two", getContent("%!PS\nBI /F/A85 ID\n(one) show\n<</Filter/LZWDecode>>stream\n(two) show\n"));
+    }
+
+    @Test
+    @Timeout(10)
+    public void test_getText_manyUnterminatedBinaryData() {
+        final String ps = "%!PS\n" + "BI /A85 ID\n<</Filter/X>>stream\n".repeat(100_000) + "(end) show\n";
+        assertEquals("end", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_truncatedInsideBinaryData() {
+        psExtractor.setMaxTextLength(60);
+        final String ps = "%!PS\n(head) show\nBI /F/A85 ID\n" + "(".repeat(100) + "~> EI\n(tail) show\n";
+        assertEquals("head", getContent(ps));
+    }
+
+    private String getContent(final String ps) {
+        return psExtractor.getText(new ByteArrayInputStream(ps.getBytes(StandardCharsets.UTF_8)), null).getContent();
     }
 }

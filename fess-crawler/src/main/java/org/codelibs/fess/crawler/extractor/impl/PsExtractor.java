@@ -35,13 +35,22 @@ import org.codelibs.fess.crawler.exception.UnsupportedExtractException;
  * This extractor parses PostScript files and extracts text rendered by
  * show-family operators ({@code show}, {@code ashow}, {@code widthshow},
  * {@code awidthshow}, {@code xshow}, {@code yshow},
- * {@code xyshow}, {@code kshow}). It handles parenthesized string literals with escape
- * sequences and hexadecimal string literals.
+ * {@code xyshow}, {@code kshow}) and by the PDF-style operators {@code Tj} and
+ * {@code TJ} found in converter output such as Ghostscript {@code ps2write}.
+ * It handles parenthesized string literals with escape sequences and hexadecimal
+ * string literals. Control characters are removed from {@code Tj}/{@code TJ} strings.
+ * </p>
+ *
+ * <p>
+ * The following binary data is skipped: ASCII85 encoded inline images
+ * ({@code BI ... ID ... ~>}) and the body of a stream whose dictionary has a
+ * {@code /Filter} entry. Nothing is skipped if the terminator is missing.
  * </p>
  *
  * <p>
  * Limitations: This extractor does not handle dynamically generated text
- * via loops or procedures, font encoding redefinitions, or binary-encoded
+ * via loops or procedures, font encoding redefinitions (including glyph ids of
+ * embedded fonts), compressed page content streams, or binary-encoded
  * PostScript files.
  * </p>
  *
@@ -58,7 +67,7 @@ import org.codelibs.fess.crawler.exception.UnsupportedExtractException;
 public class PsExtractor extends AbstractExtractor {
 
     private static final Set<String> SHOW_OPERATORS =
-            Set.of("show", "ashow", "widthshow", "awidthshow", "xshow", "yshow", "xyshow", "kshow");
+            Set.of("show", "ashow", "widthshow", "awidthshow", "xshow", "yshow", "xyshow", "kshow", "Tj");
 
     /**
      * The encoding for reading PostScript files.
@@ -165,6 +174,12 @@ public class PsExtractor extends AbstractExtractor {
         final List<String> stack = new ArrayList<>();
         final int len = psContent.length();
         int pos = 0;
+        int arrayStart = -1; // stack size at the last '['
+        boolean inlineImage = false; // between BI and ID
+        boolean ascii85Image = false;
+        boolean filteredObject = false; // /Filter seen in the current object
+        boolean hasImageEnd = true;
+        boolean hasStreamEnd = true;
 
         while (pos < len) {
             final char ch = psContent.charAt(pos);
@@ -193,8 +208,15 @@ public class PsExtractor extends AbstractExtractor {
             } else if (ch == '/') {
                 // PostScript name literal: skip /name
                 pos++;
+                final int start = pos;
                 while (pos < len && !isDelimiter(psContent.charAt(pos))) {
                     pos++;
+                }
+                final String name = psContent.substring(start, pos);
+                if ("Filter".equals(name)) {
+                    filteredObject = true;
+                } else if ("A85".equals(name) || "ASCII85Decode".equals(name)) {
+                    ascii85Image = true;
                 }
             } else if (ch == '<') {
                 // Dictionary start '<<' (single '<' is handled by hex string above)
@@ -210,7 +232,10 @@ public class PsExtractor extends AbstractExtractor {
                 } else {
                     pos++;
                 }
-            } else if (ch == '[' || ch == ']' || ch == '{' || ch == '}' || ch == ')') {
+            } else if (ch == '[') {
+                arrayStart = stack.size();
+                pos++;
+            } else if (ch == ']' || ch == '{' || ch == '}' || ch == ')') {
                 // Array/procedure delimiters, stray closing paren: skip
                 pos++;
             } else {
@@ -226,16 +251,74 @@ public class PsExtractor extends AbstractExtractor {
                 }
                 final String token = psContent.substring(start, pos);
 
-                if (SHOW_OPERATORS.contains(token) && !stack.isEmpty()) {
-                    collectedTexts.add(stack.remove(stack.size() - 1));
+                if ("TJ".equals(token) && arrayStart >= 0) {
+                    // The operand is an array: its strings are fragments of one run of text
+                    final List<String> array = stack.subList(Math.min(arrayStart, stack.size()), stack.size());
+                    addPdfText(collectedTexts, String.join("", array));
+                    array.clear();
+                    arrayStart = -1;
+                } else if (SHOW_OPERATORS.contains(token) && !stack.isEmpty()) {
+                    final String text = stack.remove(stack.size() - 1);
+                    if ("Tj".equals(token)) {
+                        addPdfText(collectedTexts, text);
+                    } else {
+                        collectedTexts.add(text);
+                    }
                 } else if (!isNumeric(token)) {
                     // Non-string, non-numeric token: clear stack
                     stack.clear();
+
+                    if ("BI".equals(token)) {
+                        inlineImage = true;
+                        ascii85Image = false;
+                    } else if ("ID".equals(token)) {
+                        if (inlineImage && ascii85Image && hasImageEnd) {
+                            final int end = psContent.indexOf("~>", pos);
+                            hasImageEnd = end >= 0;
+                            pos = hasImageEnd ? end + 2 : pos;
+                        }
+                        inlineImage = false;
+                    } else if ("obj".equals(token)) {
+                        filteredObject = false;
+                    } else if ("stream".equals(token)) {
+                        if (filteredObject && hasStreamEnd && isStreamStart(psContent, start, pos)) {
+                            final int end = psContent.indexOf("endstream", pos);
+                            hasStreamEnd = end >= 0;
+                            pos = hasStreamEnd ? end : pos;
+                        }
+                        filteredObject = false;
+                    }
                 }
             }
         }
 
         return String.join(" ", collectedTexts);
+    }
+
+    private void addPdfText(final List<String> texts, final String str) {
+        // Low glyph ids of embedded fonts show up as control characters; other ids are kept as is
+        final StringBuilder sb = new StringBuilder(str.length());
+        for (int i = 0; i < str.length(); i++) {
+            final char ch = str.charAt(i);
+            if (!Character.isISOControl(ch)) {
+                sb.append(ch);
+            }
+        }
+        if (sb.length() > 0) {
+            texts.add(sb.toString());
+        }
+    }
+
+    // A PDF-style stream keyword follows a dictionary ('>>') and ends its line
+    private boolean isStreamStart(final String psContent, final int start, final int end) {
+        if (end >= psContent.length() || psContent.charAt(end) != '\r' && psContent.charAt(end) != '\n') {
+            return false;
+        }
+        int i = start - 1;
+        while (i >= 0 && isWhitespace(psContent.charAt(i))) {
+            i--;
+        }
+        return i > 0 && psContent.charAt(i) == '>' && psContent.charAt(i - 1) == '>';
     }
 
     private int skipComment(final String psContent, final int pos, final int len) {

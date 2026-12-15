@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -55,6 +56,13 @@ import org.xml.sax.SAXException;
  * is decoded here (TwelveMonkeys ImageIO WebP plugin, no native library) and handed over as a PNG. An image of more than
  * {@value #MAX_PIXELS} pixels, or one that cannot be decoded, is not OCR'd and keeps its metadata.
  * </p>
+ * <p>
+ * Decoding takes more heap than the image: a 16,000,000 pixel image has a raster of 46 MB and needs about 60 MB to be
+ * decoded, and about 120 MB with an alpha channel. All instances together therefore decode at most {@value #MAX_PIXELS}
+ * pixels at a time, and the image is out of scope before the OCR runs, so a thread that waits for Tesseract does not
+ * keep it. Without both, a few crawler threads that read large WebP images run the heap out. A thread waits for its
+ * turn to decode, so a decode that never returns would also stop the other WebP images until the thread is interrupted.
+ * </p>
  */
 public class WebPOcrParser implements Parser {
 
@@ -64,6 +72,9 @@ public class WebPOcrParser implements Parser {
 
     /** The largest image to decode (about 64 MB; a WebP of a few bytes can declare 16383 x 16383 pixels). */
     protected static final long MAX_PIXELS = 16_000_000L;
+
+    /** The pixels that can be decoded at the same time. It is fair, so a large image is not passed over by small ones. */
+    static final Semaphore DECODING_PIXELS = new Semaphore((int) MAX_PIXELS, true);
 
     private static final Set<MediaType> SUPPORTED_TYPES = Collections.singleton(MediaType.image("webp"));
 
@@ -96,14 +107,12 @@ public class WebPOcrParser implements Parser {
             return;
         }
         stream.rewind();
-        final BufferedImage image = decode(stream);
-        if (image == null) {
-            return;
-        }
         // TesseractOCRParser#parse(Image, ...) writes the PNG of an empty image, so the PNG is written here.
         try (TemporaryResources tmp = new TemporaryResources()) {
             final Path png = tmp.createTempFile(".png");
-            ImageIO.write(image, "png", png.toFile());
+            if (!writePng(stream, png)) {
+                return;
+            }
             try (TikaInputStream pngStream = TikaInputStream.get(png)) {
                 ocrParser.parse(pngStream, handler, metadata, context);
             }
@@ -120,17 +129,19 @@ public class WebPOcrParser implements Parser {
     }
 
     /**
-     * Decodes the image.
+     * Decodes the image and writes it as a PNG. The decoded image is not referred to once this returns, and the call
+     * waits while other threads decode as many pixels as can be decoded at the same time.
      *
      * @param stream the WebP image
-     * @return the image, or null if it is too large or cannot be decoded
+     * @param png the file to write the PNG to
+     * @return false if nothing was written because the image is too large or cannot be converted
      */
-    protected BufferedImage decode(final TikaInputStream stream) {
+    protected boolean writePng(final TikaInputStream stream, final Path png) {
         try (ImageInputStream in = ImageIO.createImageInputStream(stream)) {
             final Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
             if (!readers.hasNext()) {
                 logger.warn("No reader for the WebP image, skipped the OCR.");
-                return null;
+                return false;
             }
             final ImageReader reader = readers.next();
             try {
@@ -138,15 +149,27 @@ public class WebPOcrParser implements Parser {
                 final long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
                 if (pixels > getMaxPixels()) {
                     logger.warn("The WebP image is too large for the OCR, skipped: pixels={}", pixels);
-                    return null;
+                    return false;
                 }
-                return reader.read(0);
+                final int permits = (int) Math.min(pixels, MAX_PIXELS);
+                DECODING_PIXELS.acquire(permits);
+                try {
+                    final BufferedImage image = reader.read(0);
+                    ImageIO.write(image, "png", png.toFile());
+                    return true;
+                } finally {
+                    DECODING_PIXELS.release(permits);
+                }
             } finally {
                 reader.dispose();
             }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            logger.warn("Interrupted while waiting to decode the WebP image, skipped the OCR.");
+            return false;
         } catch (final IOException | RuntimeException e) {
-            logger.warn("Failed to decode the WebP image, skipped the OCR: reason={}", e.toString());
-            return null;
+            logger.warn("Failed to convert the WebP image for the OCR, skipped: reason={}", e.toString());
+            return false;
         }
     }
 }

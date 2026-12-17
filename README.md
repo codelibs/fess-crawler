@@ -50,7 +50,7 @@ Then add the modules you need.
 
 ```xml
 <properties>
-    <fess.crawler.version>15.7.0</fess.crawler.version>
+    <fess.crawler.version>15.10.0</fess.crawler.version>
 </properties>
 
 <dependencies>
@@ -126,8 +126,8 @@ public class QuickStart {
 crawl. `execute()` returns the session ID, which is the key for everything in `DataService` and
 `UrlQueueService`.
 
-Swap the URL for `file:///path/to/dir`, `smb://host/share/`, `ftp://host/dir/`, `s3://bucket/prefix`
-… and the same code crawls that source — client selection is driven by the URL scheme.
+Change the URL, and the include filter with it, to `file:///path/to/dir`, `smb://host/share/`,
+`ftp://host/dir/` … and the same code crawls that source — client selection is driven by the URL scheme.
 
 ## Configuring a Crawl
 
@@ -158,10 +158,11 @@ final String sessionId = crawler.execute();   // returns immediately
 // CrawlerStatus is INITIALIZING, RUNNING or DONE
 crawler.awaitTermination();                   // or awaitTermination(millis)
 crawler.stop();                               // request an early stop
-crawler.cleanup(sessionId);                   // drop queue + filter state
+crawler.cleanup(sessionId);                   // drop queue, results and filter state
 ```
 
-`Crawler` implements `AutoCloseable`; `close()` performs the cleanup for the current session.
+`Crawler` implements `AutoCloseable`; `close()` closes the crawler clients. Session data stays until
+`cleanup(sessionId)`.
 
 ### Reading Results
 
@@ -191,11 +192,11 @@ Clients are selected by URL pattern (see `crawler/client.xml` in `fess-crawler-l
 | --- | --- | --- |
 | `http:.*`, `https:.*` | `SwitchableHttpClient` | wraps `Hc5HttpClient` (default) or `Hc4HttpClient` |
 | `file:.*` | `FileSystemClient` | local and mounted network paths |
-| `smb:.*` | `smb.SmbClient` | SMB2+ (SMBJ) |
+| `smb:.*` | `smb.SmbClient` | SMB2+ (JCIFS) |
 | `smb1:.*` | `smb1.SmbClient` | legacy SMB1 (JCIFS) |
 | `ftp:.*`, `ftps:.*` | `FtpClient` | shared component for both schemes |
-| `s3:.*` | `S3Client` | AWS SDK v2; S3-compatible servers via `endpoint` |
-| `gcs:.*` | `GcsClient` | Google Cloud Storage |
+| `s3:.*` | `S3Client` | AWS SDK v2; S3-compatible servers via `endpoint`. Not in `client.xml` since 15.9: add it with `crawler.getClientFactory().addClient(...)` |
+| `gcs:.*` | `GcsClient` | Google Cloud Storage. Not in `client.xml` since 15.9: add it the same way |
 
 ### Content Formats
 
@@ -211,31 +212,35 @@ them yourself if you want them: `ZipExtractor`, `TarExtractor`, `ApiExtractor`, 
 
 ### Overriding DI Components
 
-The recommended approach is to include `crawler.xml` from your own Lasta DI file and redefine only
-the components you care about — component names are the contract:
+To change a shipped component, redefine it in a Lasta DI file on your classpath named after the
+shipped file and the component, `crawler/<file>+<component>.xml`, and keep loading `crawler.xml`. For
+example, `crawler/client+internalHttpClient.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE components PUBLIC "-//DBFLUTE//DTD LastaDi 1.0//EN"
     "http://dbflute.org/meta/lastadi10.dtd">
 <components namespace="fessCrawler">
-    <include path="crawler.xml"/>
-
     <component name="internalHttpClient"
         class="org.codelibs.fess.crawler.client.http.Hc5HttpClient" instance="prototype">
         <property name="userAgent">"MyBot/1.0 (+https://example.com/bot)"</property>
         <property name="connectionTimeout">30000</property>
         <property name="soTimeout">60000</property>
-        <property name="maxTotalConnections">200</property>
-        <property name="maxConnectionsPerRoute">20</property>
     </component>
 </components>
 ```
 
+A redefinition replaces the whole component, so start from the shipped definition and keep what you do
+not mean to change (such as `instance="prototype"` or the `htmlExtractor` feature map). The
+`intervalController`, `contentLengthHelper` and `htmlExtractor` snippets below go in
+`crawler/interval+intervalController.xml`, `crawler/contentlength+contentLengthHelper.xml` and
+`crawler/extractor+htmlExtractor.xml`. A component of the same name declared in your own file that
+includes `crawler.xml` is not used by the shipped components that reference it.
+
 The DI files you can include or override individually live in `fess-crawler-lasta`'s resources:
 `crawler/` + `client.xml`, `container.xml`, `contentlength.xml`, `encoding.xml`, `extractor.xml`,
 `filter.xml`, `interval.xml`, `log.xml`, `mimetype.xml`, `robotstxt.xml`, `rule.xml`,
-`sitemaps.xml`, `transformer.xml`, `transformer_basic.xml`, `urlconverter.xml`.
+`sitemaps.xml`, `transformer.xml`, `transformer_basic.xml`, `urlconverter.xml`, `weigher.xml`.
 
 ### HTTP Client
 
@@ -257,9 +262,9 @@ what you might guess:
 | User agent | `setUserAgent(String)` | `userAgent` |
 | Connect timeout (ms) | `setConnectionTimeout(Integer)` | `connectionTimeout` |
 | Read timeout (ms) | `setSoTimeout(Integer)` | `soTimeout` |
-| Total pool size | `setMaxTotalConnections(Integer)` | `maxTotalConnection` |
-| Per-host pool size | `setMaxConnectionsPerRoute(Integer)` | `maxConnectionsPerRoute` |
-| Skip TLS verification | `setIgnoreSslCertificate(boolean)` | `ignoreSslCertificate` |
+| Total pool size | — (`setMaxTotalConnections` has no effect) | `maxTotalConnection` |
+| Per-host pool size | — (`setMaxConnectionsPerRoute` has no effect) | `defaultMaxConnectionPerRoute` |
+| Skip TLS verification | `setIgnoreSslCertificate(boolean)` (`Hc5HttpClient` only) | `ignoreSslCertificate` |
 | Proxy | `setProxyHost(String)` / `setProxyPort(Integer)` | `proxyHost` / `proxyPort` |
 | SOCKS proxy (no authentication; `Hc5HttpClient` only) | `setSocksProxyHost(String)` / `setSocksProxyPort(Integer)` | `socksProxyHost` / `socksProxyPort` |
 | Follow redirects | `setRedirectsEnabled(boolean)` | `redirectsEnabled` |
@@ -335,7 +340,7 @@ milliseconds:
 
 ```xml
 <component name="intervalController"
-    class="org.codelibs.fess.crawler.interval.impl.HostIntervalController">
+    class="org.codelibs.fess.crawler.interval.impl.HostIntervalController" instance="prototype">
     <property name="delayMillisBeforeProcessing">1000</property>
     <property name="delayMillisAfterProcessing">0</property>
     <property name="delayMillisAtNoUrlInQueue">500</property>
@@ -514,6 +519,9 @@ factory.addExtractor("application/x-custom", container.getComponent("customExtra
 
 Custom clients (`CrawlerClient`), transformers (`Transformer`) and rules (`Rule`) follow the same
 pattern — implement the interface, register the component, map it in the relevant factory.
+`clientFactory` and `ruleManager` are prototypes, so add to the ones your crawler holds:
+`crawler.getClientFactory().addClient(...)`, or `crawler.getRuleManager().addRule(0, rule)` (ahead of
+the shipped default rule, which matches everything).
 
 ## Building from Source
 
@@ -544,7 +552,7 @@ mvn test -Dtest=CrawlerTest#test_execute_web
 
 Surefire runs test **classes in parallel**, so tests must not share mutable static state.
 `JodExtractorTest` is excluded from the default run (it needs a local LibreOffice/JODConverter).
-Container-backed tests (`S3ClientTest`, `StorageClientTest`, `GcsClientTest`, `SmbClientTest`)
+Container-backed tests (`S3ClientTest`, `GcsClientTest`, `SmbClientTest`)
 require a working Docker daemon.
 
 JaCoCo produces a coverage report during `package`, but no minimum is enforced by the build.
@@ -580,8 +588,9 @@ Add `jakarta.transaction:jakarta.transaction-api` to your dependencies — `fess
 declares it as `provided`.
 
 **Nothing is crawled beyond the seed URL**
-Include filters are required for child URLs. `crawler.addUrl(url)` alone does not authorize the
-crawler to follow links; add `crawler.addIncludeFilter(url + ".*")`. Also check `setMaxDepth`.
+Once any include filter is set, only matching URLs are crawled, so check that your filters match the
+child URLs. Also check `setMaxDepth`. Without an include filter every link is followed, including
+links to other sites.
 
 **Crawl stops early**
 Check `setMaxAccessCount` and `setMaxDepth`, and whether `robots.txt` disallows the paths — set

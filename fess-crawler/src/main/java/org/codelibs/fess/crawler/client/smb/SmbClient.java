@@ -47,7 +47,6 @@ import org.codelibs.fess.crawler.entity.ResponseData;
 import org.codelibs.fess.crawler.exception.ChildUrlsException;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
-import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.crawler.helper.MimeTypeHelper;
 import org.codelibs.fess.crawler.util.UserInfoUtil;
@@ -331,7 +330,7 @@ public class SmbClient extends AbstractCrawlerClient {
 
                 if (file.canRead()) {
                     final MimeTypeHelper mimeTypeHelper = crawlerContainer.getComponent("mimeTypeHelper");
-                    if (includeContent) {
+                    if (includeContent && !responseData.isOverMaxContentLength()) {
                         if (logger.isDebugEnabled()) {
                             logger.debug("Parsing SmbFile Content: {}", logUrl);
                         }
@@ -375,10 +374,11 @@ public class SmbClient extends AbstractCrawlerClient {
                     }
                     if (contentLengthHelper != null) {
                         final long maxLength = contentLengthHelper.getMaxLength(responseData.getMimeType());
-                        if (responseData.getContentLength() > maxLength) {
-                            throw new MaxLengthExceededException("The content length (" + responseData.getContentLength()
-                                    + " byte) is over " + maxLength + " byte. The url is " + logUrl);
-                        }
+                        checkContentLength(responseData, maxLength, logUrl);
+                    }
+                    if (includeContent && responseData.isOverMaxContentLength()) {
+                        // a temporary file of a content that was already read is deleted when the response is closed
+                        responseData.setResponseBody(new byte[0]);
                     }
                 } else {
                     // Forbidden

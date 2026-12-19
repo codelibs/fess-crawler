@@ -21,6 +21,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.fess.crawler.entity.ResponseData;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
+import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 import org.codelibs.fess.crawler.helper.SitemapsHelper;
 
 /**
@@ -53,6 +54,11 @@ public class SitemapsRule extends RegexRule {
     @Override
     public boolean match(final ResponseData responseData) {
         if (super.match(responseData)) {
+            if (responseData.isOverMaxContentLength()) {
+                // a sitemap without its content cannot be read: it is a failure, not a document to index
+                throw new MaxLengthExceededException("The content length (" + responseData.getContentLength()
+                        + " byte) is over the limit. The url is " + responseData.getUrl());
+            }
             try (final InputStream is = responseData.getResponseBody()) {
                 final SitemapsHelper sitemapsHelper = crawlerContainer.getComponent("sitemapsHelper");
                 return sitemapsHelper.isValid(is);

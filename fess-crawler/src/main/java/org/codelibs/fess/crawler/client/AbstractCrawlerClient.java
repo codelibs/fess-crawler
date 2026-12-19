@@ -48,6 +48,12 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
     /** The property name for maximum content length. */
     public static final String MAX_CONTENT_LENGTH = "maxContentLength";
 
+    /**
+     * The key of the initialization parameter that returns a resource over the content length limit without its
+     * content, marked with {@link ResponseData#isOverMaxContentLength()}, instead of rejecting it.
+     */
+    public static final String SKIP_CONTENT_OVER_MAX_LENGTH = "skipContentOverMaxLength";
+
     /** The property name for maximum cached content size. */
     public static final String MAX_CACHED_CONTENT_SIZE = "maxCachedContentSize";
 
@@ -67,6 +73,9 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
     /** The maximum content length in bytes. Default is null (no limit). */
     protected Long maxContentLength = null;
 
+    /** Whether a resource over the content length limit is returned without its content instead of being rejected. */
+    protected boolean skipContentOverMaxLength = false;
+
     /**
      * Constructs a new AbstractCrawlerClient.
      */
@@ -83,6 +92,12 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
         final Long maxContentLengthParam = getInitParameter(MAX_CONTENT_LENGTH, maxContentLength, Long.class);
         if (maxContentLengthParam != null) {
             maxContentLength = maxContentLengthParam;
+        }
+
+        // content over the max content length
+        final Boolean skipContentParam = getInitParameter(SKIP_CONTENT_OVER_MAX_LENGTH, skipContentOverMaxLength, Boolean.class);
+        if (skipContentParam != null) {
+            skipContentOverMaxLength = skipContentParam;
         }
 
         // access timeout
@@ -185,10 +200,41 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
      * @param responseData The response data.
      */
     protected void checkMaxContentLength(final ResponseData responseData) {
-        if (maxContentLength != null && responseData.getContentLength() > maxContentLength.longValue()) {
-            throw new MaxLengthExceededException("The content length (" + responseData.getContentLength() + " byte) is over "
-                    + maxContentLength.longValue() + " byte. The url is " + responseData.getUrl());
+        if (maxContentLength != null) {
+            checkContentLength(responseData, maxContentLength.longValue(), responseData.getUrl());
         }
+    }
+
+    /**
+     * Rejects a resource that is longer than the limit. With {@link #skipContentOverMaxLength} the resource is only
+     * marked, and the caller returns it without its content.
+     *
+     * @param responseData The response data, with its content length.
+     * @param maxLength The maximum content length in bytes.
+     * @param url The url to report.
+     * @throws MaxLengthExceededException If the resource is too long and its content is not to be skipped.
+     */
+    protected void checkContentLength(final ResponseData responseData, final long maxLength, final String url) {
+        if (responseData.getContentLength() > maxLength) {
+            if (!skipContentOverMaxLength) {
+                throw createMaxLengthExceededException(responseData.getContentLength(), maxLength, url);
+            }
+            responseData.setOverMaxContentLength(true);
+        }
+    }
+
+    /**
+     * Creates the exception that rejects a resource over the content length limit.
+     *
+     * @param contentLength The content length of the resource.
+     * @param maxLength The maximum content length in bytes.
+     * @param url The url to report.
+     * @return The exception.
+     */
+    protected MaxLengthExceededException createMaxLengthExceededException(final long contentLength, final long maxLength,
+            final String url) {
+        return new MaxLengthExceededException(
+                "The content length (" + contentLength + " byte) is over " + maxLength + " byte. The url is " + url);
     }
 
     /**
@@ -272,5 +318,14 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
      */
     public void setMaxContentLength(final Long maxContentLength) {
         this.maxContentLength = maxContentLength;
+    }
+
+    /**
+     * Sets whether a resource over the content length limit is returned without its content instead of being rejected.
+     *
+     * @param skipContentOverMaxLength true to skip the content
+     */
+    public void setSkipContentOverMaxLength(final boolean skipContentOverMaxLength) {
+        this.skipContentOverMaxLength = skipContentOverMaxLength;
     }
 }

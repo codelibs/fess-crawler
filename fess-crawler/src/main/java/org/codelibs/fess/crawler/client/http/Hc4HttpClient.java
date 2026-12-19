@@ -866,62 +866,81 @@ public class Hc4HttpClient extends HcHttpClient {
                 // (e.g. "Content-Length: abc") must not fail the URL --
                 // it is treated as unknown so this precheck is skipped for that response, relying on
                 // the BoundedInputStream cap and the authoritative post-copy check below instead.
+                long overDeclaredLength = -1;
                 if (lengthLimited) {
                     final Header declaredContentLengthHeader = response.getFirstHeader("Content-Length");
                     if (declaredContentLengthHeader != null) {
                         final long declaredContentLength = parseDeclaredContentLength(declaredContentLengthHeader.getValue());
                         if (declaredContentLength >= 0 && declaredContentLength > maxLength) {
-                            throw new MaxLengthExceededException("The content length (" + declaredContentLength + " byte) is over "
-                                    + maxLength + " byte. The url is " + UserInfoUtil.removeUserInfo(url));
+                            if (!skipContentOverMaxLength) {
+                                throw createMaxLengthExceededException(declaredContentLength, maxLength, UserInfoUtil.removeUserInfo(url));
+                            }
+                            overDeclaredLength = declaredContentLength;
                         }
                     }
                 }
 
-                final InputStream entityStream = httpEntity.getContent();
-                // Bound the stream so a chunked/unknown-length body that turns out to be oversized
-                // is capped mid-copy instead of being fully buffered before the size check below
-                // runs. The +1 (via incrementWithoutOverflow) lets one extra byte through so the
-                // post-copy check can still detect and report the excess; when unlimited, the
-                // stream is used as-is so no cap is ever applied.
-                try (final InputStream responseBodyStream = lengthLimited
-                        ? BoundedInputStream.builder().setInputStream(entityStream).setMaxCount(incrementWithoutOverflow(maxLength)).get()
-                        : entityStream;
-                        final DeferredFileOutputStream dfos = DeferredFileOutputStream.builder()
-                                .setThreshold((int) maxCachedContentSize)
-                                .setPrefix("crawler-Hc4HttpClient-")
-                                .setSuffix(".out")
-                                .setDirectory(SystemUtils.getJavaIoTmpDir())
-                                .get()) {
-                    CopyUtil.copy(responseBodyStream, dfos);
-                    dfos.flush();
+                if (overDeclaredLength >= 0) {
+                    // the body is not read: the connection is given up so that it is not drained either
+                    httpRequest.abort();
+                    responseData.setOverMaxContentLength(true);
+                    responseData.setResponseBody(new byte[0]);
+                    contentLength = overDeclaredLength;
+                    if (contentType == null) {
+                        contentType = mimeTypeHelper.getContentType(null, url);
+                    }
+                } else {
+                    final InputStream entityStream = httpEntity.getContent();
+                    // Bound the stream so a chunked/unknown-length body that turns out to be oversized
+                    // is capped mid-copy instead of being fully buffered before the size check below
+                    // runs. The +1 (via incrementWithoutOverflow) lets one extra byte through so the
+                    // post-copy check can still detect and report the excess; when unlimited, the
+                    // stream is used as-is so no cap is ever applied.
+                    try (final InputStream responseBodyStream =
+                            lengthLimited
+                                    ? BoundedInputStream.builder()
+                                            .setInputStream(entityStream)
+                                            .setMaxCount(incrementWithoutOverflow(maxLength))
+                                            .get()
+                                    : entityStream;
+                            final DeferredFileOutputStream dfos = DeferredFileOutputStream.builder()
+                                    .setThreshold((int) maxCachedContentSize)
+                                    .setPrefix("crawler-Hc4HttpClient-")
+                                    .setSuffix(".out")
+                                    .setDirectory(SystemUtils.getJavaIoTmpDir())
+                                    .get()) {
+                        CopyUtil.copy(responseBodyStream, dfos);
+                        dfos.flush();
 
-                    if (dfos.isInMemory()) {
-                        responseData.setResponseBody(dfos.getData());
-                        contentLength = dfos.getData().length;
-                        if (contentType == null) {
-                            try (InputStream is = new ByteArrayInputStream(dfos.getData())) {
-                                contentType = mimeTypeHelper.getContentType(is, url);
-                            } catch (final Exception e) {
-                                if (logger.isDebugEnabled()) {
-                                    logger.debug("Failed to detect MIME type, using default: url={}, defaultMimeType={}",
-                                            UserInfoUtil.removeUserInfo(url), defaultMimeType, e);
+                        if (dfos.isInMemory()) {
+                            responseData.setResponseBody(dfos.getData());
+                            contentLength = dfos.getData().length;
+                            if (contentType == null) {
+                                try (InputStream is = new ByteArrayInputStream(dfos.getData())) {
+                                    contentType = mimeTypeHelper.getContentType(is, url);
+                                } catch (final Exception e) {
+                                    if (logger.isDebugEnabled()) {
+                                        logger.debug("Failed to detect MIME type, using default: url={}, defaultMimeType={}",
+                                                UserInfoUtil.removeUserInfo(url), defaultMimeType, e);
+                                    }
+                                    contentType = defaultMimeType;
                                 }
-                                contentType = defaultMimeType;
                             }
-                        }
-                    } else {
-                        final File outputFile = dfos.getFile();
-                        responseData.setResponseBody(outputFile, true);
-                        contentLength = outputFile.length();
-                        if (contentType == null) {
-                            try (InputStream is = new FileInputStream(outputFile)) {
-                                contentType = mimeTypeHelper.getContentType(is, url);
-                            } catch (final Exception e) {
-                                if (logger.isDebugEnabled()) {
-                                    logger.debug("Failed to detect MIME type from file, using default: url={}, file={}, defaultMimeType={}",
-                                            url, outputFile.getAbsolutePath(), defaultMimeType, e);
+                        } else {
+                            final File outputFile = dfos.getFile();
+                            responseData.setResponseBody(outputFile, true);
+                            contentLength = outputFile.length();
+                            if (contentType == null) {
+                                try (InputStream is = new FileInputStream(outputFile)) {
+                                    contentType = mimeTypeHelper.getContentType(is, url);
+                                } catch (final Exception e) {
+                                    if (logger.isDebugEnabled()) {
+                                        logger.debug(
+                                                "Failed to detect MIME type from file, using default: url={}, file={}, defaultMimeType={}",
+                                                url, outputFile.getAbsolutePath(), defaultMimeType, e);
+                                    }
+                                    contentType = defaultMimeType;
                                 }
-                                contentType = defaultMimeType;
                             }
                         }
                     }
@@ -932,8 +951,10 @@ public class Hc4HttpClient extends HcHttpClient {
             if (contentLengthHelper != null) {
                 final long maxLength = contentLengthHelper.getMaxLength(contentType);
                 if (contentLength > maxLength) {
-                    throw new MaxLengthExceededException("The content length (" + contentLength + " byte) is over " + maxLength
-                            + " byte. The url is " + UserInfoUtil.removeUserInfo(url));
+                    if (!skipContentOverMaxLength) {
+                        throw createMaxLengthExceededException(contentLength, maxLength, UserInfoUtil.removeUserInfo(url));
+                    }
+                    responseData.setOverMaxContentLength(true);
                 }
             }
 
@@ -963,6 +984,9 @@ public class Hc4HttpClient extends HcHttpClient {
                 }
             }
             checkMaxContentLength(responseData);
+            if (responseData.isOverMaxContentLength()) {
+                responseData.setResponseBody(new byte[0]);
+            }
             final Header lastModifiedHeader = response.getFirstHeader("Last-Modified");
             if (lastModifiedHeader != null) {
                 final String value = lastModifiedHeader.getValue();

@@ -53,7 +53,6 @@ import org.codelibs.fess.crawler.entity.ResponseData;
 import org.codelibs.fess.crawler.exception.ChildUrlsException;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
-import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.crawler.helper.MimeTypeHelper;
 import org.codelibs.fess.crawler.util.UserInfoUtil;
@@ -212,14 +211,13 @@ public class FileSystemClient extends AbstractCrawlerClient {
 
                     if (contentLengthHelper != null) {
                         final long maxLength = contentLengthHelper.getMaxLength(responseData.getMimeType());
-                        if (responseData.getContentLength() > maxLength) {
-                            throw new MaxLengthExceededException("The content length (" + responseData.getContentLength()
-                                    + " byte) is over " + maxLength + " byte. The url is " + filePath);
-                        }
+                        checkContentLength(responseData, maxLength, filePath);
                     }
 
                     if (includeContent) {
-                        if (file.length() < maxCachedContentSize) {
+                        if (responseData.isOverMaxContentLength()) {
+                            responseData.setResponseBody(new byte[0]);
+                        } else if (file.length() < maxCachedContentSize) {
                             try (InputStream contentStream = new BufferedInputStream(new FileInputStream(file))) {
                                 responseData.setResponseBody(InputStreamUtil.getBytes(contentStream));
                             } catch (final Exception e) {

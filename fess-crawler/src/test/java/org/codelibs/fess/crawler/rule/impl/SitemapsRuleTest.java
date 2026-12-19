@@ -23,6 +23,7 @@ import org.codelibs.core.io.CloseableUtil;
 import org.codelibs.core.io.ResourceUtil;
 import org.codelibs.fess.crawler.container.StandardCrawlerContainer;
 import org.codelibs.fess.crawler.entity.ResponseData;
+import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 import org.codelibs.fess.crawler.helper.SitemapsHelper;
 import org.codelibs.fess.crawler.util.TemporaryFileInputStream;
 import org.dbflute.utflute.core.PlainTestCase;
@@ -53,6 +54,21 @@ public class SitemapsRuleTest extends PlainTestCase {
         assertMatchTrue(getTestData4_OK());
         assertMatchFalse(getTestData1_FAIL());
         assertMatchFalse(getTestData2_FAIL());
+    }
+
+    /** A sitemap over the content length limit comes without its content: it cannot be read, so it is a failure. */
+    @Test
+    public void test_match_overMaxContentLength() {
+        sitemapsRule.addRule("url", Pattern.compile(".*sitemap.*"));
+        final ResponseData responseData = getTestData2_FAIL();
+        responseData.setContentLength(100L);
+        responseData.setOverMaxContentLength(true);
+        try {
+            sitemapsRule.match(responseData);
+            fail();
+        } catch (final MaxLengthExceededException e) {
+            assertTrue(e.getMessage().contains("(100 byte)"));
+        }
     }
 
     private void assertMatchTrue(ResponseData responseData) {

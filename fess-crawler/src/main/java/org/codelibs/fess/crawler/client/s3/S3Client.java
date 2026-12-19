@@ -45,7 +45,6 @@ import org.codelibs.fess.crawler.entity.ResponseData;
 import org.codelibs.fess.crawler.exception.ChildUrlsException;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
-import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.crawler.helper.MimeTypeHelper;
 import org.codelibs.fess.crawler.util.UserInfoUtil;
@@ -345,10 +344,7 @@ public class S3Client extends AbstractCrawlerClient {
 
             if (contentLengthHelper != null) {
                 final long maxLength = contentLengthHelper.getMaxLength(responseData.getMimeType());
-                if (responseData.getContentLength() > maxLength) {
-                    throw new MaxLengthExceededException("The content length (" + responseData.getContentLength() + " byte) is over "
-                            + maxLength + " byte. The url is " + filePath);
-                }
+                checkContentLength(responseData, maxLength, filePath);
             }
 
             if (includeContent) {
@@ -356,7 +352,9 @@ public class S3Client extends AbstractCrawlerClient {
                 if (objectTags != null) {
                     objectTags.forEach(responseData::addMetaData);
                 }
-                if (headObject.contentLength() < maxCachedContentSize) {
+                if (responseData.isOverMaxContentLength()) {
+                    responseData.setResponseBody(new byte[0]);
+                } else if (headObject.contentLength() < maxCachedContentSize) {
                     final GetObjectRequest getRequest = GetObjectRequest.builder().bucket(bucketName).key(path).build();
                     try (InputStream contentStream = new BufferedInputStream(awsS3Client.getObject(getRequest))) {
                         responseData.setResponseBody(InputStreamUtil.getBytes(contentStream));
@@ -399,7 +397,7 @@ public class S3Client extends AbstractCrawlerClient {
                 }
 
                 final MimeTypeHelper mimeTypeHelper = crawlerContainer.getComponent("mimeTypeHelper");
-                try (final InputStream is = responseData.getResponseBody()) {
+                try (final InputStream is = responseData.isOverMaxContentLength() ? null : responseData.getResponseBody()) {
                     responseData.setMimeType(mimeTypeHelper.getContentType(is, path));
                 } catch (final Exception e) {
                     responseData.setMimeType(mimeTypeHelper.getContentType(null, path));

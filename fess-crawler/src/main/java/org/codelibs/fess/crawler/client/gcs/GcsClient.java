@@ -46,6 +46,7 @@ import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.crawler.helper.MimeTypeHelper;
+import org.codelibs.fess.crawler.util.FileNameUtil;
 import org.codelibs.fess.crawler.util.UserInfoUtil;
 
 import com.google.api.gax.paging.Page;
@@ -260,6 +261,8 @@ public class GcsClient extends AbstractCrawlerClient {
                 }
                 throw new ChildUrlsException(requestDataSet, this.getClass().getName() + "#getResponseData");
             }
+            final String declaredFileName = FileNameUtil.getFileNameFromContentDisposition(blob.getContentDisposition());
+            responseData.setFileName(declaredFileName != null ? declaredFileName : FileNameUtil.getFileNameFromPath(blob.getName()));
             // check file size
             responseData.setContentLength(blob.getSize());
             checkMaxContentLength(responseData);

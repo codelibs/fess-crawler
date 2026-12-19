@@ -312,6 +312,7 @@ public class SmbClient extends AbstractCrawlerClient {
                 if (logger.isDebugEnabled()) {
                     logger.debug("Checking SmbFile Size: {}", logUrl);
                 }
+                responseData.setFileName(file.getName());
                 responseData.setContentLength(file.length());
                 checkMaxContentLength(responseData);
                 responseData.setHttpStatusCode(Constants.OK_STATUS_CODE);

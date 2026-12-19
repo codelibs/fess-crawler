@@ -970,6 +970,8 @@ public class Hc4HttpClient extends HcHttpClient {
                 responseData.addMetaData(header.getName(), header.getValue());
                 responseData.addHeader(header.getName(), header.getValue());
             }
+            final Header contentDispositionHeader = response.getFirstHeader("Content-Disposition");
+            responseData.setFileName(getHttpFileName(contentDispositionHeader != null ? contentDispositionHeader.getValue() : null, url));
             responseData.setMimeType(contentType);
             final Header contentLengthHeader = response.getFirstHeader("Content-Length");
             // a 304 may declare the length of the unchanged representation, but it carries no body

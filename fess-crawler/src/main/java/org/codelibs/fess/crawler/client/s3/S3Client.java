@@ -47,6 +47,7 @@ import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.crawler.helper.MimeTypeHelper;
+import org.codelibs.fess.crawler.util.FileNameUtil;
 import org.codelibs.fess.crawler.util.UserInfoUtil;
 
 import jakarta.annotation.Resource;
@@ -328,6 +329,8 @@ public class S3Client extends AbstractCrawlerClient {
 
                 throw new ChildUrlsException(requestDataSet, this.getClass().getName() + "#getResponseData");
             }
+            final String declaredFileName = FileNameUtil.getFileNameFromContentDisposition(headObject.contentDisposition());
+            responseData.setFileName(declaredFileName != null ? declaredFileName : FileNameUtil.getFileNameFromPath(path));
             // check file size
             responseData.setContentLength(headObject.contentLength());
             checkMaxContentLength(responseData);

@@ -212,6 +212,7 @@ public class SmbClientTest extends PlainTestCase {
             assertEquals(0, responseData.getStatus());
             assertEquals(200, responseData.getHttpStatusCode());
             assertEquals(baseUrl + "dir1/file2.txt", responseData.getUrl());
+            assertEquals("file2.txt", responseData.getFileName());
             assertEquals("file2", new String(InputStreamUtil.getBytes(responseData.getResponseBody())));
             assertEquals(5L, responseData.getContentLength());
         }

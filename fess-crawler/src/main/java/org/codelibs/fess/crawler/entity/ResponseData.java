@@ -83,6 +83,8 @@ public class ResponseData implements Closeable {
 
     private boolean noFollow = false;
 
+    private boolean overMaxContentLength = false;
+
     /**
      * Creates a new ResponseData instance.
      */
@@ -486,6 +488,25 @@ public class ResponseData implements Closeable {
         requestData.setMethod(method);
         requestData.setUrl(url);
         return requestData;
+    }
+
+    /**
+     * Tells whether the resource is over the content length limit and was returned without its content. The response
+     * body is empty then, and {@link #getContentLength()} is the length of the resource as far as it is known.
+     *
+     * @return true if the content was skipped
+     */
+    public boolean isOverMaxContentLength() {
+        return overMaxContentLength;
+    }
+
+    /**
+     * Sets whether the resource is over the content length limit and was returned without its content.
+     *
+     * @param overMaxContentLength true if the content was skipped
+     */
+    public void setOverMaxContentLength(final boolean overMaxContentLength) {
+        this.overMaxContentLength = overMaxContentLength;
     }
 
     /**

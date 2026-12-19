@@ -59,7 +59,6 @@ import org.codelibs.fess.crawler.exception.ChildUrlsException;
 import org.codelibs.fess.crawler.exception.CrawlerLoginFailureException;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
-import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
 import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.crawler.helper.MimeTypeHelper;
 import org.codelibs.fess.crawler.util.UserInfoUtil;
@@ -502,7 +501,13 @@ public class FtpClient extends AbstractCrawlerClient {
                 responseData.addMetaData(FTP_FILE_GROUP, file.getGroup());
             }
 
-            if (includeContent) {
+            if (includeContent && responseData.isOverMaxContentLength()) {
+                // over the limit of the client: the type is told from the name, and the file is not retrieved
+                final MimeTypeHelper mimeTypeHelper = crawlerContainer.getComponent("mimeTypeHelper");
+                responseData.setMimeType(mimeTypeHelper.getContentType(null, file.getName()));
+                responseData.setResponseBody(new byte[0]);
+                ftpClientQueue.offer(client);
+            } else if (includeContent) {
                 File tempFile = null;
                 File outputFile = null;
                 try {
@@ -522,15 +527,14 @@ public class FtpClient extends AbstractCrawlerClient {
 
                     if (contentLengthHelper != null) {
                         final long maxLength = contentLengthHelper.getMaxLength(responseData.getMimeType());
-                        if (responseData.getContentLength() > maxLength) {
-                            throw new MaxLengthExceededException("The content length (" + responseData.getContentLength()
-                                    + " byte) is over " + maxLength + " byte. The url is " + uri);
-                        }
+                        checkContentLength(responseData, maxLength, uri);
                     }
 
                     responseData.setCharSet(getCharSet(tempFile));
 
-                    if (tempFile.length() < maxCachedContentSize) {
+                    if (responseData.isOverMaxContentLength()) {
+                        responseData.setResponseBody(new byte[0]);
+                    } else if (tempFile.length() < maxCachedContentSize) {
                         try (InputStream contentStream = new BufferedInputStream(new FileInputStream(tempFile))) {
                             responseData.setResponseBody(InputStreamUtil.getBytes(contentStream));
                         }

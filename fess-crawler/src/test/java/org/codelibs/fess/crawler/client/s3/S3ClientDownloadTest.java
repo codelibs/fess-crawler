@@ -82,6 +82,29 @@ public class S3ClientDownloadTest extends PlainTestCase {
         }
     }
 
+    @Test
+    public void test_fileName() throws IOException {
+        final byte[] content = { 1, 2, 3 };
+        final S3Client client = newS3Client(new ByteArrayInputStream(content), mock(Abortable.class), content.length);
+        try (final ResponseData response = client.doGet("s3://bucket/dir/a+b %41.txt")) {
+            assertEquals("a+b %41.txt", response.getFileName());
+        }
+    }
+
+    @Test
+    public void test_fileName_contentDisposition() throws IOException {
+        final byte[] content = { 1, 2, 3 };
+        final S3Client client = newS3Client(new ByteArrayInputStream(content), mock(Abortable.class), content.length);
+        when(client.awsS3Client.headObject(any(HeadObjectRequest.class))).thenReturn(HeadObjectResponse.builder()
+                .contentLength((long) content.length)
+                .contentType("application/octet-stream")
+                .contentDisposition("attachment; filename=\"report.pdf\"")
+                .build());
+        try (final ResponseData response = client.doGet("s3://bucket/dir/object")) {
+            assertEquals("report.pdf", response.getFileName());
+        }
+    }
+
     private S3Client newS3Client(final InputStream source, final Abortable abortable, final long contentLength) {
         final StandardCrawlerContainer container = new StandardCrawlerContainer()//
                 .singleton("mimeTypeHelper", MimeTypeHelperImpl.class)//

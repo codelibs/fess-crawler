@@ -67,6 +67,8 @@ public class ResponseData implements Closeable {
 
     private String redirectLocation;
 
+    private String fileName;
+
     private int status = Constants.OK_STATUS;
 
     private final Map<String, Object> metaDataMap = new LinkedHashMap<>();
@@ -339,6 +341,24 @@ public class ResponseData implements Closeable {
      */
     public void setRedirectLocation(final String redirectLocation) {
         this.redirectLocation = redirectLocation;
+    }
+
+    /**
+     * Gets the file name of the resource, without directories and decoded.
+     *
+     * @return the file name, or null if the resource has none, such as a URL that ends with a slash
+     */
+    public String getFileName() {
+        return fileName;
+    }
+
+    /**
+     * Sets the file name of the resource.
+     *
+     * @param fileName the file name, without directories and decoded
+     */
+    public void setFileName(final String fileName) {
+        this.fileName = fileName;
     }
 
     /**

@@ -192,6 +192,7 @@ public class FileSystemClient extends AbstractCrawlerClient {
                 responseData.setContentLength(0);
                 responseData.setMimeType(APPLICATION_OCTET_STREAM);
             } else if (file.isFile()) {
+                responseData.setFileName(file.getName());
                 // check file size
                 responseData.setContentLength(file.length());
                 checkMaxContentLength(responseData);

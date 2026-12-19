@@ -21,11 +21,16 @@ import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.codelibs.core.lang.StringUtil;
+import org.codelibs.fess.crawler.Constants;
 import org.codelibs.fess.crawler.container.CrawlerContainer;
 import org.codelibs.fess.crawler.entity.RequestData;
 import org.codelibs.fess.crawler.entity.ResponseData;
+import org.codelibs.fess.crawler.entity.UrlQueue;
 import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.MaxLengthExceededException;
+import org.codelibs.fess.crawler.util.CrawlingParameterUtil;
+import org.codelibs.fess.crawler.util.FileNameUtil;
 
 import jakarta.annotation.Resource;
 
@@ -54,6 +59,9 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
      */
     public static final String SKIP_CONTENT_OVER_MAX_LENGTH = "skipContentOverMaxLength";
 
+    /** Property name for the charset of the percent-encoded file name in a URL. */
+    public static final String FILE_NAME_ENCODING = "fileNameEncoding";
+
     /** The property name for maximum cached content size. */
     public static final String MAX_CACHED_CONTENT_SIZE = "maxCachedContentSize";
 
@@ -75,6 +83,9 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
 
     /** Whether a resource over the content length limit is returned without its content instead of being rejected. */
     protected boolean skipContentOverMaxLength = false;
+
+    /** The charset of the percent-encoded file name in a URL. Default is null (see {@link #getFileNameFromUrl(String)}). */
+    protected String fileNameEncoding = null;
 
     /**
      * Constructs a new AbstractCrawlerClient.
@@ -98,6 +109,12 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
         final Boolean skipContentParam = getInitParameter(SKIP_CONTENT_OVER_MAX_LENGTH, skipContentOverMaxLength, Boolean.class);
         if (skipContentParam != null) {
             skipContentOverMaxLength = skipContentParam;
+        }
+
+        // charset of the file name in a URL
+        final String fileNameEncodingParam = getInitParameter(FILE_NAME_ENCODING, fileNameEncoding, String.class);
+        if (StringUtil.isNotBlank(fileNameEncodingParam)) {
+            fileNameEncoding = fileNameEncodingParam;
         }
 
         // access timeout
@@ -327,5 +344,43 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
      */
     public void setSkipContentOverMaxLength(final boolean skipContentOverMaxLength) {
         this.skipContentOverMaxLength = skipContentOverMaxLength;
+    }
+
+    /**
+     * Returns the file name of an HTTP response: the one that the Content-Disposition header declares, or else
+     * that of the URL.
+     *
+     * @param contentDisposition the value of the Content-Disposition header, or null
+     * @param url the URL of the response
+     * @return the file name, or null if neither has one
+     */
+    protected String getHttpFileName(final String contentDisposition, final String url) {
+        final String fileName = FileNameUtil.getFileNameFromContentDisposition(contentDisposition);
+        return fileName != null ? fileName : getFileNameFromUrl(url);
+    }
+
+    /**
+     * Returns the file name of an HTTP URL. Its percent-encoded bytes are decoded in {@code fileNameEncoding},
+     * or else in the charset that the URL queue carries for the URL, or else in UTF-8.
+     *
+     * @param url the URL
+     * @return the file name, or null if the URL ends with a slash
+     */
+    protected String getFileNameFromUrl(final String url) {
+        String encoding = fileNameEncoding;
+        if (encoding == null) {
+            final UrlQueue<?> urlQueue = CrawlingParameterUtil.getUrlQueue();
+            encoding = urlQueue != null && urlQueue.getEncoding() != null ? urlQueue.getEncoding() : Constants.UTF_8;
+        }
+        return FileNameUtil.getFileNameFromUrl(url, encoding);
+    }
+
+    /**
+     * Sets the charset of the percent-encoded file name in a URL.
+     *
+     * @param fileNameEncoding the charset name
+     */
+    public void setFileNameEncoding(final String fileNameEncoding) {
+        this.fileNameEncoding = fileNameEncoding;
     }
 }

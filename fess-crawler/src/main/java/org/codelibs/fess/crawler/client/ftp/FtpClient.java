@@ -486,6 +486,7 @@ public class FtpClient extends AbstractCrawlerClient {
         }
 
         if (file.isFile()) {
+            responseData.setFileName(file.getName());
             responseData.setHttpStatusCode(Constants.OK_STATUS_CODE);
             responseData.setCharSet(Constants.UTF_8);
             responseData.setLastModified(file.getTimestamp().getTime());

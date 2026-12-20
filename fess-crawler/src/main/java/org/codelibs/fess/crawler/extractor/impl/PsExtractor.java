@@ -35,10 +35,10 @@ import org.codelibs.fess.crawler.exception.UnsupportedExtractException;
  * This extractor parses PostScript files and extracts text rendered by
  * show-family operators ({@code show}, {@code ashow}, {@code widthshow},
  * {@code awidthshow}, {@code xshow}, {@code yshow},
- * {@code xyshow}, {@code kshow}) and by the PDF-style operators {@code Tj} and
- * {@code TJ} found in converter output such as Ghostscript {@code ps2write}.
+ * {@code xyshow}, {@code kshow}) and by the PDF-style operators {@code Tj}, {@code TJ},
+ * {@code '} and {@code "} found in converter output such as Ghostscript {@code ps2write}.
  * It handles parenthesized string literals with escape sequences and hexadecimal
- * string literals. Control characters are removed from {@code Tj}/{@code TJ} strings.
+ * string literals. Control characters are removed from the strings of the PDF-style operators.
  * </p>
  *
  * <p>
@@ -66,8 +66,11 @@ import org.codelibs.fess.crawler.exception.UnsupportedExtractException;
  */
 public class PsExtractor extends AbstractExtractor {
 
+    // PDF-style operators: the string is the last operand (a TJ array is handled separately)
+    private static final Set<String> PDF_SHOW_OPERATORS = Set.of("Tj", "'", "\"");
+
     private static final Set<String> SHOW_OPERATORS =
-            Set.of("show", "ashow", "widthshow", "awidthshow", "xshow", "yshow", "xyshow", "kshow", "Tj");
+            Set.of("show", "ashow", "widthshow", "awidthshow", "xshow", "yshow", "xyshow", "kshow", "Tj", "'", "\"");
 
     /**
      * The encoding for reading PostScript files.
@@ -259,7 +262,7 @@ public class PsExtractor extends AbstractExtractor {
                     arrayStart = -1;
                 } else if (SHOW_OPERATORS.contains(token) && !stack.isEmpty()) {
                     final String text = stack.remove(stack.size() - 1);
-                    if ("Tj".equals(token)) {
+                    if (PDF_SHOW_OPERATORS.contains(token)) {
                         addPdfText(collectedTexts, text);
                     } else {
                         collectedTexts.add(text);

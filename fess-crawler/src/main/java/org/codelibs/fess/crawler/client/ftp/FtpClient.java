@@ -566,6 +566,9 @@ public class FtpClient extends AbstractCrawlerClient {
                 } finally {
                     FileUtil.deleteInBackground(tempFile);
                 }
+            } else {
+                // a HEAD request retrieves nothing, so the connection is kept for the next request
+                ftpClientQueue.offer(client);
             }
         } else if (file.isDirectory() || file.isSymbolicLink()) {
             final Set<RequestData> requestDataSet = new HashSet<>();

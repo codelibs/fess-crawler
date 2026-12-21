@@ -17,6 +17,7 @@ package org.codelibs.fess.crawler.util;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.Test;
@@ -184,6 +185,22 @@ public class FileNameUtilTest extends PlainTestCase {
         assertNull(declared("attachment; filename*=" + extendedPrefix + "a".repeat(4097 - extendedPrefix.length())));
         assertEquals("a".repeat(4096), attachment("a".repeat(4096)));
         assertNull(attachment("a".repeat(4097)));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_smallStack() throws InterruptedException {
+        // a value within the length cap must not use the call stack in proportion to its length
+        final AtomicReference<Object> result = new AtomicReference<>();
+        final Thread thread = new Thread(null, () -> {
+            try {
+                result.set(declared("attachment; filename*=UTF-8''" + "a".repeat(4000)));
+            } catch (final Throwable t) {
+                result.set(t);
+            }
+        }, "small-stack", 256 * 1024);
+        thread.start();
+        thread.join();
+        assertEquals("a".repeat(4000), result.get());
     }
 
     @Test

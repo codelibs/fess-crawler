@@ -27,8 +27,11 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.apache.commons.lang3.StringUtils;
@@ -165,6 +168,9 @@ public class FtpClient extends AbstractCrawlerClient {
      * The queue of FTPClient instances.
      */
     protected final Queue<FTPClient> ftpClientQueue = new ConcurrentLinkedQueue<>();
+
+    /** The server (host and port) that each client of the queue is connected to, so that a client is reused for the same server only. */
+    protected final Map<FTPClient, String> ftpClientKeys = new ConcurrentHashMap<>();
 
     /**
      * The active external host.
@@ -306,6 +312,7 @@ public class FtpClient extends AbstractCrawlerClient {
                 }
             }
         }
+        ftpClientKeys.clear();
         if (logger.isDebugEnabled()) {
             logger.debug("FTP client closed");
         }
@@ -429,6 +436,7 @@ public class FtpClient extends AbstractCrawlerClient {
      * @param client The FTP client to disconnect
      */
     protected void disconnectInternalClient(final FTPClient client) {
+        ftpClientKeys.remove(client);
         try {
             client.disconnect();
         } catch (final IOException e) {
@@ -653,6 +661,23 @@ public class FtpClient extends AbstractCrawlerClient {
     }
 
     /**
+     * Takes a client of the queue that is connected to the server that the key tells.
+     *
+     * @param key The server, as {@link FtpInfo#getCacheKey()} tells
+     * @return The client, or null if the queue has none
+     */
+    protected FTPClient pollClient(final String key) {
+        for (final Iterator<FTPClient> iterator = ftpClientQueue.iterator(); iterator.hasNext();) {
+            final FTPClient ftpClient = iterator.next();
+            // remove() is true for one thread only, so two threads do not take the same client
+            if (key.equals(ftpClientKeys.get(ftpClient)) && ftpClientQueue.remove(ftpClient)) {
+                return ftpClient;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Gets or creates an FTP client for the specified FTP information.
      * This method either reuses an existing client from the queue or creates a new one.
      * It handles SSL/TLS configuration, authentication, and various FTP client settings.
@@ -662,11 +687,13 @@ public class FtpClient extends AbstractCrawlerClient {
      * @throws IOException If the FTP client cannot be created or connected
      */
     protected FTPClient getClient(final FtpInfo info) throws IOException {
-        FTPClient ftpClient = ftpClientQueue.poll();
+        final String key = info.getCacheKey();
+        FTPClient ftpClient = pollClient(key);
         if (ftpClient != null) {
             if (ftpClient.isAvailable()) {
                 return ftpClient;
             }
+            ftpClientKeys.remove(ftpClient);
             try {
                 ftpClient.disconnect();
             } catch (final Exception e) {
@@ -726,6 +753,7 @@ public class FtpClient extends AbstractCrawlerClient {
             }
 
             ftpClient.setFileType(FTP.BINARY_FILE_TYPE);
+            ftpClientKeys.put(ftpClient, key);
             return ftpClient;
         } catch (final IOException e) {
             if (ftpClient != null) {

@@ -412,6 +412,43 @@ public class FtpClientTest extends PlainTestCase {
         }
     }
 
+    /** A connection that the client keeps for the next request is used for the same server and user only. */
+    @Test
+    public void test_doGet_twoServers() throws Exception {
+        final Path otherHome = Files.createTempDirectory("ftp-other-");
+        Files.writeString(otherHome.resolve("other.txt"), "other server", StandardCharsets.UTF_8);
+        FtpServer server = null;
+        FtpServer otherServer = null;
+        try {
+            final String username = "testuser";
+            final String password = "testpass";
+            server = startFtpServer(FTP_PORT, username, password);
+            otherServer = startFtpServer(FTP_PORT + 1, username, password, otherHome.toFile());
+            final Map<String, Object> params = new HashMap<String, Object>();
+            final FtpAuthentication auth = new FtpAuthentication();
+            auth.setUsername(username);
+            auth.setPassword(password);
+            params.put(FtpClient.FTP_AUTHENTICATIONS_PROPERTY, new FtpAuthentication[] { auth });
+            ftpClient.setInitParameterMap(params);
+            try (ResponseData responseData = ftpClient.doGet("ftp://localhost:" + FTP_PORT + "/text1.txt")) {
+                assertEquals(200, responseData.getHttpStatusCode());
+            }
+            try (ResponseData responseData = ftpClient.doGet("ftp://localhost:" + (FTP_PORT + 1) + "/other.txt")) {
+                assertEquals(200, responseData.getHttpStatusCode());
+                assertEquals("other server", new String(InputStreamUtil.getBytes(responseData.getResponseBody()), StandardCharsets.UTF_8));
+            }
+        } finally {
+            if (server != null) {
+                server.stop();
+            }
+            if (otherServer != null) {
+                otherServer.stop();
+            }
+            Files.deleteIfExists(otherHome.resolve("other.txt"));
+            Files.deleteIfExists(otherHome);
+        }
+    }
+
     @Test
     public void test_doHead_root_dir() throws Exception {
         FtpServer server = null;

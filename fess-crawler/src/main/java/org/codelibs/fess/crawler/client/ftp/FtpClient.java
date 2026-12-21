@@ -513,7 +513,7 @@ public class FtpClient extends AbstractCrawlerClient {
             }
 
             if (includeContent && responseData.isOverMaxContentLength()) {
-                // over the limit of the client: the type is told from the name, and the file is not retrieved
+                // over the limit of the client, or of every MIME type: the type is told from the name, and the file is not retrieved
                 final MimeTypeHelper mimeTypeHelper = crawlerContainer.getComponent("mimeTypeHelper");
                 responseData.setMimeType(mimeTypeHelper.getContentType(null, file.getName()));
                 responseData.setResponseBody(new byte[0]);

@@ -78,6 +78,11 @@ public class OpenSearchUrlQueue extends UrlQueueImpl<String> implements ToXConte
     public static final String WEIGHT = "weight";
 
     /**
+     * Field name for the charset that the URL is encoded in.
+     */
+    public static final String ENCODING = "encoding";
+
+    /**
      * Converts this URL queue entry to XContent format for OpenSearch indexing.
      *
      * @param builder The XContentBuilder to write to.
@@ -110,6 +115,9 @@ public class OpenSearchUrlQueue extends UrlQueueImpl<String> implements ToXConte
             builder.field(CREATE_TIME, createTime);
         }
         builder.field(WEIGHT, weight);
+        if (encoding != null) {
+            builder.field(ENCODING, encoding);
+        }
         builder.endObject();
         return builder;
     }

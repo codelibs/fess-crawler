@@ -89,12 +89,17 @@ public final class FileNameUtil {
     /**
      * Returns the file name of an HTTP URL: the last segment of the URL without the query and the fragment,
      * after percent decoding.
+     * <p>
+     * The percent-encoded bytes are read as the first charset that reads all of them. If none does, such as
+     * when the bytes are in a charset that is not given, they are left as they are, instead of being replaced
+     * with U+FFFD, which loses them.
+     * </p>
      *
      * @param url the URL
-     * @param encoding the charset of the percent-encoded bytes
+     * @param encodings the charsets of the percent-encoded bytes, in the order they are tried. A blank one is skipped.
      * @return the file name, or null if the URL ends with a slash
      */
-    public static String getFileNameFromUrl(final String url, final String encoding) {
+    public static String getFileNameFromUrl(final String url, final String... encodings) {
         if (StringUtil.isBlank(url)) {
             return null;
         }
@@ -107,10 +112,19 @@ public final class FileNameUtil {
         if (index >= 0) {
             value = value.substring(0, index);
         }
-        try {
-            value = URLDecoder.decode(value, encoding);
-        } catch (final Exception e) {
-            // the URL is used as it is
+        for (final String encoding : encodings) {
+            if (StringUtil.isBlank(encoding)) {
+                continue;
+            }
+            try {
+                final String decoded = URLDecoder.decode(value, encoding);
+                // URLDecoder replaces the bytes that the charset cannot read with U+FFFD
+                if (decoded.indexOf('\uFFFD') < 0) {
+                    return getFileNameFromPath(decoded);
+                }
+            } catch (final Exception e) {
+                // the charset is not supported, or the URL has an invalid escape
+            }
         }
         return getFileNameFromPath(value);
     }

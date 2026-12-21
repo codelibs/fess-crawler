@@ -153,6 +153,34 @@ public class FileNameUtilTest extends PlainTestCase {
         assertNull(FileNameUtil.getFileNameFromUrl(null, "UTF-8"));
     }
 
+    /** The bytes are read as the first charset that reads all of them. */
+    @Test
+    public void test_getFileNameFromUrl_charsets() {
+        final String sjis = "http://example.com/%93%FA%96%7B%8C%EA.pdf";
+        final String eucJp = "http://example.com/%C6%FC%CB%DC%B8%EC.pdf";
+        final String utf8 = "http://example.com/%E6%97%A5%E6%9C%AC%E8%AA%9E.pdf";
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(sjis, "UTF-8", "Shift_JIS"));
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(eucJp, "UTF-8", "EUC-JP"));
+        // bytes of UTF-8 are not read as the charset of the page, which reads any bytes without U+FFFD
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(utf8, "UTF-8", "Shift_JIS"));
+        // the order decides which of two charsets that read the bytes is taken
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(utf8, "UTF-8", "ISO-8859-1"));
+        assertEquals("\u00e6\u0097\u00a5\u00e6\u009c\u00ac\u00e8\u00aa\u009e.pdf",
+                FileNameUtil.getFileNameFromUrl(utf8, "ISO-8859-1", "UTF-8"));
+        // a blank, null or unsupported charset is skipped
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(sjis, null, "", "no-such-charset", "UTF-8", "Shift_JIS"));
+    }
+
+    /** Bytes that no charset reads are kept, and not replaced with U+FFFD, which loses them. */
+    @Test
+    public void test_getFileNameFromUrl_unreadableBytes() {
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf", "UTF-8"));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf", "UTF-8", null));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf", "UTF-8", "EUC-JP"));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf"));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/dir%2Fa/%93%FA.pdf?x=%E6#y", "UTF-8"));
+    }
+
     @Test
     public void test_getFileNameFromPath() {
         assertEquals("c.txt", FileNameUtil.getFileNameFromPath("a/b/c.txt"));

@@ -26,12 +26,13 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.apache.commons.lang3.StringUtils;
@@ -169,8 +170,12 @@ public class FtpClient extends AbstractCrawlerClient {
      */
     protected final Queue<FTPClient> ftpClientQueue = new ConcurrentLinkedQueue<>();
 
-    /** The server (host and port) that each client of the queue is connected to, so that a client is reused for the same server only. */
-    protected final Map<FTPClient, String> ftpClientKeys = new ConcurrentHashMap<>();
+    /**
+     * The server (host and port) that each client is connected to, so that a client is reused for the same server only.
+     * The keys are weak, so that a client that is neither in the queue nor in use, such as one that a failed request
+     * left behind, is not kept alive by this map.
+     */
+    protected final Map<FTPClient, String> ftpClientKeys = Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * The active external host.

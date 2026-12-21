@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.dbflute.utflute.core.PlainTestCase;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 public class FileNameUtilTest extends PlainTestCase {
@@ -201,6 +202,59 @@ public class FileNameUtilTest extends PlainTestCase {
         thread.start();
         thread.join();
         assertEquals("a".repeat(4000), result.get());
+    }
+
+    /** The embedding, override and isolate controls that can make a name look like another one. */
+    private static final int[] BIDI_CONTROLS = { 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069 };
+
+    private static String percentEncode(final String value) {
+        final StringBuilder buf = new StringBuilder();
+        for (final byte b : value.getBytes(StandardCharsets.UTF_8)) {
+            buf.append(String.format("%%%02X", b & 0xff));
+        }
+        return buf.toString();
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_bidiControl() {
+        // photo<U+202E>gpj.exe is shown as photoexe.jpg
+        final String spoofed = "photo\u202egpj.exe";
+        assertEquals("report.pdf", declared("attachment; filename*=UTF-8''" + percentEncode(spoofed) + "; filename=report.pdf"));
+        assertEquals("report.pdf", declared("attachment; filename*=UTF-8''photo%E2%80%AEgpj.exe; filename=report.pdf"));
+        assertNull(declared("attachment; filename*=UTF-8''photo%E2%80%AEgpj.exe"));
+        // filename holds it as a character, as UTF-8 bytes, or percent-encoded
+        assertNull(attachment(spoofed));
+        assertNull(attachment(latin1(spoofed)));
+        assertNull(attachment("photo%E2%80%AEgpj.exe"));
+        // both are not taken
+        assertNull(declared("attachment; filename*=UTF-8''photo%E2%80%AEgpj.exe; filename=\"photo\u202egpj.exe\""));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_everyBidiControl() {
+        for (final int c : BIDI_CONTROLS) {
+            final String name = "a" + new String(Character.toChars(c)) + "b.pdf";
+            final String message = "U+" + Integer.toHexString(c);
+            Assertions.assertNull(attachment(name), message);
+            Assertions.assertNull(declared("attachment; filename*=UTF-8''" + percentEncode(name)), message);
+            Assertions.assertEquals("report.pdf", declared("attachment; filename*=UTF-8''" + percentEncode(name) + "; filename=report.pdf"),
+                    message);
+        }
+    }
+
+    /** The marks that Arabic and Hebrew names hold are not embedding controls. */
+    @Test
+    public void test_getFileNameFromContentDisposition_bidiMark() {
+        for (final int c : new int[] { 0x200e, 0x200f, 0x061c }) {
+            final String name = "a" + new String(Character.toChars(c)) + "b.pdf";
+            assertEquals(name, attachment(name));
+            assertEquals(name, declared("attachment; filename*=UTF-8''" + percentEncode(name)));
+        }
+        final String arabic = "\u0645\u0644\u0641\u200f.pdf";
+        assertEquals(arabic, attachment(arabic));
+        assertEquals(arabic, attachment(latin1(arabic)));
+        assertEquals(arabic, declared("attachment; filename*=UTF-8''" + percentEncode(arabic)));
+        assertEquals(PDF_JA, declared("attachment; filename*=UTF-8''" + percentEncode(PDF_JA)));
     }
 
     @Test

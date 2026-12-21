@@ -65,7 +65,10 @@ public final class FileNameUtil {
     /**
      * Returns the file name that a Content-Disposition header declares, without directories. The
      * {@code filename*} parameter is preferred to {@code filename}. A name in {@code filename} that is not
-     * ASCII is read as UTF-8, and a percent-encoded one is decoded as UTF-8.
+     * ASCII is read as UTF-8, and a percent-encoded one is decoded as UTF-8. A name that is empty, is
+     * {@code .} or {@code ..}, or holds a control character, U+FFFD or a bidirectional embedding, override or
+     * isolate control (U+202A to U+202E, U+2066 to U+2069) is not taken, so {@code filename} is used when
+     * {@code filename*} is such a name.
      *
      * @param headerValue the header value as the HTTP client returns it
      * @return the file name, or null if the header declares none that can be read
@@ -220,10 +223,19 @@ public final class FileNameUtil {
             return null;
         }
         final String name = value.substring(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1).strip();
-        if (name.isEmpty() || ".".equals(name) || "..".equals(name)
-                || name.chars().anyMatch(c -> Character.isISOControl(c) || c == 0xfffd)) {
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name) || name.chars().anyMatch(FileNameUtil::isInvalidCharacter)) {
             return null;
         }
         return name;
+    }
+
+    /**
+     * Tells a character that a file name must not hold: a control character, U+FFFD that stands for bytes
+     * that could not be decoded, or a bidirectional embedding, override or isolate control (U+202A to U+202E
+     * and U+2066 to U+2069) that makes the name look like another one. The marks U+200E, U+200F and U+061C
+     * are allowed, as names in Arabic and Hebrew hold them.
+     */
+    private static boolean isInvalidCharacter(final int c) {
+        return Character.isISOControl(c) || c == 0xfffd || c >= 0x202a && c <= 0x202e || c >= 0x2066 && c <= 0x2069;
     }
 }

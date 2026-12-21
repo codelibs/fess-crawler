@@ -360,19 +360,20 @@ public abstract class AbstractCrawlerClient implements CrawlerClient {
     }
 
     /**
-     * Returns the file name of an HTTP URL. Its percent-encoded bytes are decoded in {@code fileNameEncoding},
-     * or else in the charset that the URL queue carries for the URL, or else in UTF-8.
+     * Returns the file name of an HTTP URL. Its percent-encoded bytes are read in {@code fileNameEncoding}
+     * if it is set. Otherwise they are read in UTF-8, and if they are not UTF-8, in the charset that the URL queue
+     * carries for the URL, which is that of the page that links to it. Bytes that none of them reads are left
+     * as they are.
      *
      * @param url the URL
      * @return the file name, or null if the URL ends with a slash
      */
     protected String getFileNameFromUrl(final String url) {
-        String encoding = fileNameEncoding;
-        if (encoding == null) {
-            final UrlQueue<?> urlQueue = CrawlingParameterUtil.getUrlQueue();
-            encoding = urlQueue != null && urlQueue.getEncoding() != null ? urlQueue.getEncoding() : Constants.UTF_8;
+        if (fileNameEncoding != null) {
+            return FileNameUtil.getFileNameFromUrl(url, fileNameEncoding, Constants.UTF_8);
         }
-        return FileNameUtil.getFileNameFromUrl(url, encoding);
+        final UrlQueue<?> urlQueue = CrawlingParameterUtil.getUrlQueue();
+        return FileNameUtil.getFileNameFromUrl(url, Constants.UTF_8, urlQueue != null ? urlQueue.getEncoding() : null);
     }
 
     /**

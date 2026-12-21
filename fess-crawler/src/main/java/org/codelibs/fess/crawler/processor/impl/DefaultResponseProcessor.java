@@ -205,7 +205,7 @@ public class DefaultResponseProcessor implements ResponseProcessor {
                 final int depth = urlQueue.getDepth() == null ? 1 : urlQueue.getDepth() + 1;
                 if (crawlerContext.getMaxDepth() < 0 || depth <= crawlerContext.getMaxDepth()) {
                     // add and filter urls
-                    storeChildUrls(crawlerContext, resultData.getChildUrlSet(), urlQueue.getUrl(), depth, resultData.getEncoding());
+                    storeChildUrls(crawlerContext, resultData.getChildUrlSet(), urlQueue.getUrl(), depth, responseData.getCharSet());
                 }
             } else if (crawlerContext.getMaxDepth() < 0 || urlQueue.getDepth() <= crawlerContext.getMaxDepth()) {
                 if (logger.isDebugEnabled()) {
@@ -258,7 +258,7 @@ public class DefaultResponseProcessor implements ResponseProcessor {
      * @param childUrlList the set of child URLs
      * @param url the parent URL
      * @param depth the depth of the child URLs
-     * @param encoding the encoding of the child URLs
+     * @param encoding the charset that the child URLs are encoded in, which is that of the response they are found in
      */
     protected void storeChildUrls(final CrawlerContext crawlerContext, final Set<RequestData> childUrlList, final String url,
             final int depth, final String encoding) {

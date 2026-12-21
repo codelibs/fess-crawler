@@ -23,6 +23,9 @@
       },
       "url": {
         "type": "keyword"
+      },
+      "encoding": {
+        "type": "keyword"
       }
     }
 }

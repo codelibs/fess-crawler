@@ -493,7 +493,17 @@ public class FtpClient extends AbstractCrawlerClient {
 
             // check file size
             responseData.setContentLength(file.getSize());
-            checkMaxContentLength(responseData);
+            try {
+                checkMaxContentLength(responseData);
+                if (includeContent && contentLengthHelper != null) {
+                    // the MIME type is known only after the file is retrieved, so a file over the limit of every type is not retrieved
+                    checkContentLength(responseData, contentLengthHelper.getMaxLength(), uri);
+                }
+            } catch (final CrawlingAccessException e) {
+                // nothing is transferred, so the connection is kept for the next request
+                ftpClientQueue.offer(client);
+                throw e;
+            }
 
             if (file.getUser() != null) {
                 responseData.addMetaData(FTP_FILE_USER, file.getUser());
@@ -503,7 +513,7 @@ public class FtpClient extends AbstractCrawlerClient {
             }
 
             if (includeContent && responseData.isOverMaxContentLength()) {
-                // over the limit of the client: the type is told from the name, and the file is not retrieved
+                // over the limit of the client, or of every MIME type: the type is told from the name, and the file is not retrieved
                 final MimeTypeHelper mimeTypeHelper = crawlerContainer.getComponent("mimeTypeHelper");
                 responseData.setMimeType(mimeTypeHelper.getContentType(null, file.getName()));
                 responseData.setResponseBody(new byte[0]);

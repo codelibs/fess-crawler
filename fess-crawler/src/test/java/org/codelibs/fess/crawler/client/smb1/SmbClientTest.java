@@ -15,11 +15,13 @@
  */
 package org.codelibs.fess.crawler.client.smb1;
 
+import java.io.File;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -468,6 +470,67 @@ public class SmbClientTest extends PlainTestCase {
         } catch (MaxLengthExceededException e) {
             assertTrue(e.getMessage().contains("over 3 byte"));
         }
+    }
+
+    /**
+     * Reads the 10MB file of the share with a limit, and counts the temporary files that the client makes for its
+     * content. A file over the limit of every MIME type is not read, so it makes none.
+     */
+    private void readLargeFile(final long defaultMaxLength, final boolean skip, final AtomicInteger tempFiles) throws Exception {
+        final SmbClient client = new SmbClient() {
+            @Override
+            protected File createTempFile(final String prefix, final String suffix, final File directory) {
+                tempFiles.incrementAndGet();
+                return super.createTempFile(prefix, suffix, directory);
+            }
+        };
+        client.setResolveSids(false);
+        final StandardCrawlerContainer container =
+                new StandardCrawlerContainer().singleton("smbClient", client).singleton("mimeTypeHelper", MimeTypeHelperImpl.class);
+        container.getComponent("smbClient");
+        final ContentLengthHelper helper = new ContentLengthHelper();
+        helper.setDefaultMaxLength(defaultMaxLength);
+        client.contentLengthHelper = helper;
+        final SmbAuthentication auth = new SmbAuthentication();
+        auth.setUsername("testuser");
+        auth.setPassword("test123");
+        client.setInitParameterMap(Map.of("smb1Authentications", new SmbAuthentication[] { auth }));
+        client.setMaxCachedContentSize(1024);
+        client.setSkipContentOverMaxLength(skip);
+        client.init();
+        try (ResponseData responseData = client.doGet(publicUrl + "largefile.bin")) {
+            assertEquals((long) (10 * 1024 * 1024), responseData.getContentLength());
+            assertEquals(defaultMaxLength < responseData.getContentLength(), responseData.isOverMaxContentLength());
+            assertEquals(responseData.isOverMaxContentLength() ? 0 : 10 * 1024 * 1024,
+                    InputStreamUtil.getBytes(responseData.getResponseBody()).length);
+        }
+    }
+
+    @Test
+    public void test_overLimitFileIsNotRead() throws Exception {
+        final AtomicInteger tempFiles = new AtomicInteger();
+        readLargeFile(1024 * 1024, true, tempFiles);
+        assertEquals(0, tempFiles.get());
+    }
+
+    @Test
+    public void test_overLimitFileIsRejectedWithoutReading() throws Exception {
+        final AtomicInteger tempFiles = new AtomicInteger();
+        try {
+            readLargeFile(1024 * 1024, false, tempFiles);
+            fail();
+        } catch (final MaxLengthExceededException e) {
+            assertTrue(e.getMessage().contains("over 1048576 byte"));
+            assertEquals(0, tempFiles.get());
+        }
+    }
+
+    /** The control of the tests above: a file within the limit is read through a temporary file. */
+    @Test
+    public void test_fileWithinLimitIsRead() throws Exception {
+        final AtomicInteger tempFiles = new AtomicInteger();
+        readLargeFile(100 * 1024 * 1024, true, tempFiles);
+        assertEquals(1, tempFiles.get());
     }
 
     @Test

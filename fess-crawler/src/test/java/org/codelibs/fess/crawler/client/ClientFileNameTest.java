@@ -173,6 +173,10 @@ public class ClientFileNameTest extends PlainTestCase {
             assertFileName("report.pdf", client, server, "/download?cd=report");
             assertFileName("\u65e5\u672c\u8a9e.pdf", client, server, "/download?cd=utf8");
             assertFileName("\u65e5.txt", client, server, "/%E6%97%A5.txt");
+            // photo<U+202E>gpj.exe in filename*: the name of filename is taken, and else that of the URL
+            assertFileName("report.pdf", client, server, "/download?cd=bidi");
+            assertFileName("download", client, server, "/download?cd=bidiOnly");
+            assertFileName("download", client, server, "/download?cd=bidiName");
             assertFileName(null, client, server, "/dir/");
             try (ResponseData responseData =
                     client.execute(RequestDataBuilder.newRequestData().head().url(baseUrl(server) + "/download?cd=report").build())) {
@@ -214,6 +218,13 @@ public class ClientFileNameTest extends PlainTestCase {
             final String query = exchange.getRequestURI().getQuery();
             if ("cd=report".equals(query)) {
                 exchange.getResponseHeaders().add("Content-Disposition", "attachment; filename=\"report.pdf\"");
+            } else if ("cd=bidi".equals(query)) {
+                exchange.getResponseHeaders()
+                        .add("Content-Disposition", "attachment; filename*=UTF-8''photo%E2%80%AEgpj.exe; filename=\"report.pdf\"");
+            } else if ("cd=bidiOnly".equals(query)) {
+                exchange.getResponseHeaders().add("Content-Disposition", "attachment; filename*=UTF-8''photo%E2%80%AEgpj.exe");
+            } else if ("cd=bidiName".equals(query)) {
+                exchange.getResponseHeaders().add("Content-Disposition", "attachment; filename=\"photo%E2%80%AEgpj.exe\"");
             } else if ("cd=utf8".equals(query)) {
                 // the server writes one byte per character
                 exchange.getResponseHeaders()

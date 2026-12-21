@@ -17,6 +17,7 @@ package org.codelibs.fess.crawler.util;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.Test;
@@ -135,6 +136,71 @@ public class FileNameUtilTest extends PlainTestCase {
         assertEquals("100%.pdf", attachment("100%.pdf"));
         assertNull(attachment("%93%FA.pdf"));
         assertNull(attachment("a%0Ab.pdf"));
+    }
+
+    /** The header is controlled by the crawled site, so a parameter of any length must be read without an error. */
+    @Test
+    public void test_getFileNameFromContentDisposition_longExtended() {
+        final String plain = "a".repeat(100_000);
+        final String escaped = "%41".repeat(33_334);
+        assertNull(declared("attachment; filename*=UTF-8''" + plain));
+        assertNull(declared("attachment; filename*=UTF-8''" + escaped));
+        assertEquals("report.pdf", declared("attachment; filename*=UTF-8''" + plain + "; filename=report.pdf"));
+        assertEquals("report.pdf", declared("attachment; filename*=UTF-8''" + escaped + "; filename=report.pdf"));
+        assertEquals("report.pdf", declared("attachment; filename=report.pdf; filename*=UTF-8''" + plain));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_longFileName() throws Exception {
+        final String plain = "a".repeat(100_000);
+        assertNull(attachment(plain));
+        assertNull(declared("attachment; filename=" + plain));
+        assertNull(attachment("%41".repeat(33_334)));
+        assertNull(attachment("%E6%97%A5".repeat(11_112)));
+        assertNull(attachment(latin1("\u65e5".repeat(40_000))));
+        assertNull(attachment(plain.replace('a', '\\')));
+        assertNull(attachment("a/".repeat(50_000)));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_longHeader() {
+        assertEquals("report.pdf", declared("attachment; filename=report.pdf; comment=" + "a".repeat(1_000_000)));
+        assertEquals("report.pdf", declared("attachment; filename=report.pdf" + "; x=y".repeat(100_000)));
+    }
+
+    /** A name of 255 UTF-16 units, the longest one on NTFS, is 9 characters per unit when percent-encoded. */
+    @Test
+    public void test_getFileNameFromContentDisposition_longestName() {
+        final String name = "\u65e5".repeat(255);
+        assertEquals(name, declared("attachment; filename*=UTF-8''" + "%E6%97%A5".repeat(255)));
+        assertEquals(name, attachment("%E6%97%A5".repeat(255)));
+        assertEquals(name, attachment(latin1(name)));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_lengthLimit() {
+        final String extendedPrefix = "UTF-8''";
+        assertEquals("a".repeat(4096 - extendedPrefix.length()),
+                declared("attachment; filename*=" + extendedPrefix + "a".repeat(4096 - extendedPrefix.length())));
+        assertNull(declared("attachment; filename*=" + extendedPrefix + "a".repeat(4097 - extendedPrefix.length())));
+        assertEquals("a".repeat(4096), attachment("a".repeat(4096)));
+        assertNull(attachment("a".repeat(4097)));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_smallStack() throws InterruptedException {
+        // a value within the length cap must not use the call stack in proportion to its length
+        final AtomicReference<Object> result = new AtomicReference<>();
+        final Thread thread = new Thread(null, () -> {
+            try {
+                result.set(declared("attachment; filename*=UTF-8''" + "a".repeat(4000)));
+            } catch (final Throwable t) {
+                result.set(t);
+            }
+        }, "small-stack", 256 * 1024);
+        thread.start();
+        thread.join();
+        assertEquals("a".repeat(4000), result.get());
     }
 
     @Test

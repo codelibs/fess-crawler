@@ -320,6 +320,27 @@ public class OpenSearchUrlQueueServiceTest extends LastaDiTestCase {
         urlQueueService.delete(sessionId);
     }
 
+    /** The charset that the URL is encoded in goes through the index and comes back with the polled queue. */
+    @Test
+    public void test_poll_keepsTheEncodingOfTheUrl() {
+        final String sessionId = "poll_encoding_session";
+        final OpenSearchUrlQueue urlQueue = new OpenSearchUrlQueue();
+        urlQueue.setCreateTime(System.currentTimeMillis());
+        urlQueue.setDepth(1);
+        urlQueue.setMethod("GET");
+        urlQueue.setSessionId(sessionId);
+        urlQueue.setUrl("http://www.example.com/%93%FA.pdf");
+        urlQueue.setEncoding("Shift_JIS");
+        urlQueueService.insert(urlQueue);
+
+        final OpenSearchUrlQueue polled = urlQueueService.poll(sessionId);
+        assertNotNull(polled);
+        assertEquals("http://www.example.com/%93%FA.pdf", polled.getUrl());
+        assertEquals("Shift_JIS", polled.getEncoding());
+
+        urlQueueService.delete(sessionId);
+    }
+
     @Test
     public void test_poll_multipleItemsTx() {
         final String sessionId = "poll_session3";

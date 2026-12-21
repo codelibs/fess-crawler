@@ -315,6 +315,10 @@ public class SmbClient extends AbstractCrawlerClient {
                 responseData.setFileName(file.getName());
                 responseData.setContentLength(file.length());
                 checkMaxContentLength(responseData);
+                if (includeContent && contentLengthHelper != null) {
+                    // the MIME type is known only after the file is read, so a file over the limit of every type is not read
+                    checkContentLength(responseData, contentLengthHelper.getMaxLength(), logUrl);
+                }
                 responseData.setHttpStatusCode(Constants.OK_STATUS_CODE);
                 responseData.setCharSet(getCharSet(file));
                 responseData.setLastModified(new Date(file.lastModified()));

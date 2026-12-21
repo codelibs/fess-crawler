@@ -21,11 +21,19 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.ftpserver.FtpServer;
 import org.apache.ftpserver.FtpServerFactory;
+import org.apache.ftpserver.ftplet.DefaultFtplet;
 import org.apache.ftpserver.ftplet.FtpException;
+import org.apache.ftpserver.ftplet.FtpRequest;
+import org.apache.ftpserver.ftplet.FtpSession;
+import org.apache.ftpserver.ftplet.Ftplet;
+import org.apache.ftpserver.ftplet.FtpletResult;
+import org.apache.ftpserver.impl.DefaultFtpServer;
 import org.apache.ftpserver.listener.ListenerFactory;
 import org.apache.ftpserver.usermanager.impl.BaseUser;
 import org.codelibs.core.io.InputStreamUtil;
@@ -60,6 +68,11 @@ public class SkipContentOverMaxLengthTest extends PlainTestCase {
     private static final int FTP_PORT = 10931;
 
     private <T extends AbstractCrawlerClient> T createClient(final Class<T> clientClass, final long maxLength) {
+        return createClient(clientClass, maxLength, Map.of());
+    }
+
+    private <T extends AbstractCrawlerClient> T createClient(final Class<T> clientClass, final long maxLength,
+            final Map<String, Long> typeLimits) {
         final StandardCrawlerContainer container = new StandardCrawlerContainer()//
                 .singleton("mimeTypeHelper", MimeTypeHelperImpl.class)//
                 .singleton("contentLengthHelper", ContentLengthHelper.class)//
@@ -68,6 +81,7 @@ public class SkipContentOverMaxLengthTest extends PlainTestCase {
                 .singleton("client", clientClass);
         final ContentLengthHelper contentLengthHelper = container.getComponent("contentLengthHelper");
         contentLengthHelper.setDefaultMaxLength(maxLength);
+        typeLimits.forEach(contentLengthHelper::addMaxLength);
         return container.getComponent("client");
     }
 
@@ -236,10 +250,24 @@ public class SkipContentOverMaxLengthTest extends PlainTestCase {
     }
 
     private static FtpServer startFtpServer(final File home) throws FtpException {
+        return startFtpServer(home, new AtomicInteger());
+    }
+
+    private static FtpServer startFtpServer(final File home, final AtomicInteger downloads) throws FtpException {
         final FtpServerFactory factory = new FtpServerFactory();
         final ListenerFactory listenerFactory = new ListenerFactory();
         listenerFactory.setPort(FTP_PORT);
         factory.addListener("default", listenerFactory.createListener());
+        // the server clears the map when it stops, so it must not be an immutable one
+        final Map<String, Ftplet> ftplets = new HashMap<>();
+        ftplets.put("counter", new DefaultFtplet() {
+            @Override
+            public FtpletResult onDownloadStart(final FtpSession session, final FtpRequest request) {
+                downloads.incrementAndGet();
+                return FtpletResult.DEFAULT;
+            }
+        });
+        factory.setFtplets(ftplets);
         final BaseUser user = new BaseUser();
         user.setName("testuser");
         user.setPassword("testpass");
@@ -248,5 +276,130 @@ public class SkipContentOverMaxLengthTest extends PlainTestCase {
         final FtpServer server = factory.createServer();
         server.start();
         return server;
+    }
+
+    private FtpClient createFtpClient(final long defaultMaxLength, final Map<String, Long> typeLimits, final boolean skip) {
+        final FtpClient client = createClient(FtpClient.class, defaultMaxLength, typeLimits);
+        final FtpAuthentication auth = new FtpAuthentication();
+        auth.setUsername("testuser");
+        auth.setPassword("testpass");
+        client.setInitParameterMap(Map.of(FtpClient.FTP_AUTHENTICATIONS_PROPERTY, new FtpAuthentication[] { auth }));
+        client.setSkipContentOverMaxLength(skip);
+        return client;
+    }
+
+    private File createFtpHome() throws IOException {
+        final File home = Files.createTempDirectory("over-max-length-ftp").toFile();
+        home.deleteOnExit();
+        final File file = new File(home, "a.txt");
+        file.deleteOnExit();
+        Files.write(file.toPath(), BODY);
+        return home;
+    }
+
+    /** A file over the limit of every MIME type is not retrieved from the server. */
+    @Test
+    public void test_ftp_overLimitIsNotRetrieved() throws Exception {
+        final AtomicInteger downloads = new AtomicInteger();
+        final FtpServer server = startFtpServer(createFtpHome(), downloads);
+        try (FtpClient client = createFtpClient(LIMIT, Map.of(), true)) {
+            try (ResponseData responseData = client.doGet("ftp://localhost:" + FTP_PORT + "/a.txt")) {
+                assertSkipped(responseData);
+                assertEquals((long) BODY.length, responseData.getContentLength());
+                assertEquals("text/plain", responseData.getMimeType());
+            }
+            assertEquals(0, downloads.get());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void test_ftp_overLimitIsRejectedWithoutRetrieval() throws Exception {
+        final AtomicInteger downloads = new AtomicInteger();
+        final FtpServer server = startFtpServer(createFtpHome(), downloads);
+        try (FtpClient client = createFtpClient(LIMIT, Map.of(), false)) {
+            client.doGet("ftp://localhost:" + FTP_PORT + "/a.txt");
+            fail();
+        } catch (final MaxLengthExceededException e) {
+            assertTrue(e.getMessage().contains("over 4 byte"));
+            assertEquals(0, downloads.get());
+        } finally {
+            server.stop();
+        }
+    }
+
+    /** A rejected file leaves its connection to the server for the next request. */
+    @Test
+    public void test_ftp_rejectedFileKeepsTheConnection() throws Exception {
+        assertRejectedFilesKeepTheConnection(createFtpClient(LIMIT, Map.of(), false));
+    }
+
+    @Test
+    public void test_ftp_fileOverClientLimitKeepsTheConnection() throws Exception {
+        final FtpClient client = createFtpClient(100L, Map.of(), false);
+        client.setMaxContentLength(LIMIT);
+        assertRejectedFilesKeepTheConnection(client);
+    }
+
+    private void assertRejectedFilesKeepTheConnection(final FtpClient client) throws Exception {
+        final FtpServer server = startFtpServer(createFtpHome());
+        try (client) {
+            for (int i = 0; i < 3; i++) {
+                try {
+                    client.doGet("ftp://localhost:" + FTP_PORT + "/a.txt");
+                    fail();
+                } catch (final MaxLengthExceededException e) {
+                    // rejected
+                }
+            }
+            assertEquals(1, ((DefaultFtpServer) server).getServerContext().getFtpStatistics().getTotalLoginNumber());
+        } finally {
+            server.stop();
+        }
+    }
+
+    /** A file over the default limit is retrieved when the limit of its MIME type is larger, and kept. */
+    @Test
+    public void test_ftp_overDefaultLimitButWithinTypeLimit() throws Exception {
+        final AtomicInteger downloads = new AtomicInteger();
+        final FtpServer server = startFtpServer(createFtpHome(), downloads);
+        try (FtpClient client = createFtpClient(LIMIT, Map.of("text/plain", 100L), true)) {
+            try (ResponseData responseData = client.doGet("ftp://localhost:" + FTP_PORT + "/a.txt")) {
+                assertFalse(responseData.isOverMaxContentLength());
+                assertEquals(BODY.length, InputStreamUtil.getBytes(responseData.getResponseBody()).length);
+            }
+            assertEquals(1, downloads.get());
+        } finally {
+            server.stop();
+        }
+    }
+
+    /** A file over the limit of its MIME type, but not over the larger limit of another type, is retrieved first. */
+    @Test
+    public void test_ftp_overTypeLimitButWithinOtherTypeLimit() throws Exception {
+        final AtomicInteger downloads = new AtomicInteger();
+        final FtpServer server = startFtpServer(createFtpHome(), downloads);
+        try (FtpClient client = createFtpClient(100L, Map.of("text/plain", LIMIT), true)) {
+            try (ResponseData responseData = client.doGet("ftp://localhost:" + FTP_PORT + "/a.txt")) {
+                assertSkipped(responseData);
+            }
+            assertEquals(1, downloads.get());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void test_ftp_headIsNotChecked() throws Exception {
+        final FtpServer server = startFtpServer(createFtpHome());
+        try (FtpClient client = createFtpClient(LIMIT, Map.of(), true)) {
+            try (ResponseData responseData = client.doHead("ftp://localhost:" + FTP_PORT + "/a.txt")) {
+                assertFalse(responseData.isOverMaxContentLength());
+                assertEquals((long) BODY.length, responseData.getContentLength());
+            }
+        } finally {
+            server.stop();
+        }
     }
 }

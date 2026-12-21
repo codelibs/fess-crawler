@@ -17,6 +17,7 @@ package org.codelibs.fess.crawler.util;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.Assertions;
@@ -138,6 +139,71 @@ public class FileNameUtilTest extends PlainTestCase {
         assertNull(attachment("a%0Ab.pdf"));
     }
 
+    /** The header is controlled by the crawled site, so a parameter of any length must be read without an error. */
+    @Test
+    public void test_getFileNameFromContentDisposition_longExtended() {
+        final String plain = "a".repeat(100_000);
+        final String escaped = "%41".repeat(33_334);
+        assertNull(declared("attachment; filename*=UTF-8''" + plain));
+        assertNull(declared("attachment; filename*=UTF-8''" + escaped));
+        assertEquals("report.pdf", declared("attachment; filename*=UTF-8''" + plain + "; filename=report.pdf"));
+        assertEquals("report.pdf", declared("attachment; filename*=UTF-8''" + escaped + "; filename=report.pdf"));
+        assertEquals("report.pdf", declared("attachment; filename=report.pdf; filename*=UTF-8''" + plain));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_longFileName() throws Exception {
+        final String plain = "a".repeat(100_000);
+        assertNull(attachment(plain));
+        assertNull(declared("attachment; filename=" + plain));
+        assertNull(attachment("%41".repeat(33_334)));
+        assertNull(attachment("%E6%97%A5".repeat(11_112)));
+        assertNull(attachment(latin1("\u65e5".repeat(40_000))));
+        assertNull(attachment(plain.replace('a', '\\')));
+        assertNull(attachment("a/".repeat(50_000)));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_longHeader() {
+        assertEquals("report.pdf", declared("attachment; filename=report.pdf; comment=" + "a".repeat(1_000_000)));
+        assertEquals("report.pdf", declared("attachment; filename=report.pdf" + "; x=y".repeat(100_000)));
+    }
+
+    /** A name of 255 UTF-16 units, the longest one on NTFS, is 9 characters per unit when percent-encoded. */
+    @Test
+    public void test_getFileNameFromContentDisposition_longestName() {
+        final String name = "\u65e5".repeat(255);
+        assertEquals(name, declared("attachment; filename*=UTF-8''" + "%E6%97%A5".repeat(255)));
+        assertEquals(name, attachment("%E6%97%A5".repeat(255)));
+        assertEquals(name, attachment(latin1(name)));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_lengthLimit() {
+        final String extendedPrefix = "UTF-8''";
+        assertEquals("a".repeat(4096 - extendedPrefix.length()),
+                declared("attachment; filename*=" + extendedPrefix + "a".repeat(4096 - extendedPrefix.length())));
+        assertNull(declared("attachment; filename*=" + extendedPrefix + "a".repeat(4097 - extendedPrefix.length())));
+        assertEquals("a".repeat(4096), attachment("a".repeat(4096)));
+        assertNull(attachment("a".repeat(4097)));
+    }
+
+    @Test
+    public void test_getFileNameFromContentDisposition_smallStack() throws InterruptedException {
+        // a value within the length cap must not use the call stack in proportion to its length
+        final AtomicReference<Object> result = new AtomicReference<>();
+        final Thread thread = new Thread(null, () -> {
+            try {
+                result.set(declared("attachment; filename*=UTF-8''" + "a".repeat(4000)));
+            } catch (final Throwable t) {
+                result.set(t);
+            }
+        }, "small-stack", 256 * 1024);
+        thread.start();
+        thread.join();
+        assertEquals("a".repeat(4000), result.get());
+    }
+
     /** The embedding, override and isolate controls that can make a name look like another one. */
     private static final int[] BIDI_CONTROLS = { 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069 };
 
@@ -205,6 +271,34 @@ public class FileNameUtilTest extends PlainTestCase {
         assertNull(FileNameUtil.getFileNameFromUrl("http://example.com/dir/", "UTF-8"));
         assertNull(FileNameUtil.getFileNameFromUrl("http://example.com/dir/?x=1", "UTF-8"));
         assertNull(FileNameUtil.getFileNameFromUrl(null, "UTF-8"));
+    }
+
+    /** The bytes are read as the first charset that reads all of them. */
+    @Test
+    public void test_getFileNameFromUrl_charsets() {
+        final String sjis = "http://example.com/%93%FA%96%7B%8C%EA.pdf";
+        final String eucJp = "http://example.com/%C6%FC%CB%DC%B8%EC.pdf";
+        final String utf8 = "http://example.com/%E6%97%A5%E6%9C%AC%E8%AA%9E.pdf";
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(sjis, "UTF-8", "Shift_JIS"));
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(eucJp, "UTF-8", "EUC-JP"));
+        // bytes of UTF-8 are not read as the charset of the page, which reads any bytes without U+FFFD
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(utf8, "UTF-8", "Shift_JIS"));
+        // the order decides which of two charsets that read the bytes is taken
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(utf8, "UTF-8", "ISO-8859-1"));
+        assertEquals("\u00e6\u0097\u00a5\u00e6\u009c\u00ac\u00e8\u00aa\u009e.pdf",
+                FileNameUtil.getFileNameFromUrl(utf8, "ISO-8859-1", "UTF-8"));
+        // a blank, null or unsupported charset is skipped
+        assertEquals("\u65e5\u672c\u8a9e.pdf", FileNameUtil.getFileNameFromUrl(sjis, null, "", "no-such-charset", "UTF-8", "Shift_JIS"));
+    }
+
+    /** Bytes that no charset reads are kept, and not replaced with U+FFFD, which loses them. */
+    @Test
+    public void test_getFileNameFromUrl_unreadableBytes() {
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf", "UTF-8"));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf", "UTF-8", null));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf", "UTF-8", "EUC-JP"));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/%93%FA.pdf"));
+        assertEquals("%93%FA.pdf", FileNameUtil.getFileNameFromUrl("http://example.com/dir%2Fa/%93%FA.pdf?x=%E6#y", "UTF-8"));
     }
 
     @Test

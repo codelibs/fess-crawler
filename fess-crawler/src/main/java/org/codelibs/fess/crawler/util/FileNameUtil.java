@@ -33,13 +33,23 @@ import org.codelibs.core.lang.StringUtil;
  */
 public final class FileNameUtil {
 
+    /**
+     * The longest {@code filename} or {@code filename*} parameter that is read, in characters. The header comes from
+     * the crawled site, so a longer value is not parsed and counts as declaring no name. The limit has room for the
+     * longest name on NTFS, 255 UTF-16 units, which is 9 characters per unit when it is percent-encoded in UTF-8.
+     */
+    private static final int MAX_PARAMETER_LENGTH = 4096;
+
     private static final Pattern PERCENT_ESCAPE = Pattern.compile("%[0-9a-fA-F]{2}");
 
     /**
      * The value of {@code filename*} in UTF-8, as RFC 8187 writes it. Some characters that it wants encoded,
-     * such as parentheses, are often left as they are, so any visible ASCII character is accepted.
+     * such as parentheses, are often left as they are, so any visible ASCII character is accepted. The
+     * quantifier is possessive, because java.util.regex calls itself once for each repetition of a group
+     * with alternatives, and a long value would overflow the stack. Nothing is lost, as a percent sign can
+     * start only the first alternative.
      */
-    private static final Pattern EXTENDED_VALUE = Pattern.compile("(?i)UTF-8'[a-z0-9-]*'((?:%[0-9a-f]{2}|[\\x21-\\x7e&&[^%]])+)");
+    private static final Pattern EXTENDED_VALUE = Pattern.compile("(?i)UTF-8'[a-z0-9-]*'((?:%[0-9a-f]{2}|[\\x21-\\x7e&&[^%]])++)");
 
     /**
      * The characters that Windows-1252 has for the bytes 0x80 to 0x9F. The bytes it leaves undefined are
@@ -73,15 +83,15 @@ public final class FileNameUtil {
         if (elements.length != 1 || elements[0].getValue() != null) {
             return null;
         }
-        final String extendedName = getExtendedFileName(elements[0].getParameterByName("filename*"));
+        final String extendedName = getExtendedFileName(getParameterValue(elements[0], "filename*"));
         if (extendedName != null) {
             return extendedName;
         }
-        final NameValuePair parameter = elements[0].getParameterByName("filename");
-        if (parameter == null || parameter.getValue() == null) {
+        final String parameter = getParameterValue(elements[0], "filename");
+        if (parameter == null) {
             return null;
         }
-        final String value = restoreUtf8(parameter.getValue());
+        final String value = restoreUtf8(parameter);
         // RFC 2047 encoded words are not allowed in a header parameter, so they are not decoded
         if (value == null || value.startsWith("=?") && value.endsWith("?=")) {
             return null;
@@ -92,12 +102,17 @@ public final class FileNameUtil {
     /**
      * Returns the file name of an HTTP URL: the last segment of the URL without the query and the fragment,
      * after percent decoding.
+     * <p>
+     * The percent-encoded bytes are read as the first charset that reads all of them. If none does, such as
+     * when the bytes are in a charset that is not given, they are left as they are, instead of being replaced
+     * with U+FFFD, which loses them.
+     * </p>
      *
      * @param url the URL
-     * @param encoding the charset of the percent-encoded bytes
+     * @param encodings the charsets of the percent-encoded bytes, in the order they are tried. A blank one is skipped.
      * @return the file name, or null if the URL ends with a slash
      */
-    public static String getFileNameFromUrl(final String url, final String encoding) {
+    public static String getFileNameFromUrl(final String url, final String... encodings) {
         if (StringUtil.isBlank(url)) {
             return null;
         }
@@ -110,10 +125,19 @@ public final class FileNameUtil {
         if (index >= 0) {
             value = value.substring(0, index);
         }
-        try {
-            value = URLDecoder.decode(value, encoding);
-        } catch (final Exception e) {
-            // the URL is used as it is
+        for (final String encoding : encodings) {
+            if (StringUtil.isBlank(encoding)) {
+                continue;
+            }
+            try {
+                final String decoded = URLDecoder.decode(value, encoding);
+                // URLDecoder replaces the bytes that the charset cannot read with U+FFFD
+                if (decoded.indexOf('\uFFFD') < 0) {
+                    return getFileNameFromPath(decoded);
+                }
+            } catch (final Exception e) {
+                // the charset is not supported, or the URL has an invalid escape
+            }
         }
         return getFileNameFromPath(value);
     }
@@ -132,11 +156,20 @@ public final class FileNameUtil {
         return name.isEmpty() ? null : name;
     }
 
-    private static String getExtendedFileName(final NameValuePair parameter) {
-        if (parameter == null || parameter.getValue() == null) {
+    /**
+     * Returns the value of a parameter, or null if there is none or it is too long to be read.
+     */
+    private static String getParameterValue(final HeaderElement element, final String name) {
+        final NameValuePair parameter = element.getParameterByName(name);
+        final String value = parameter != null ? parameter.getValue() : null;
+        return value != null && value.length() <= MAX_PARAMETER_LENGTH ? value : null;
+    }
+
+    private static String getExtendedFileName(final String value) {
+        if (value == null) {
             return null;
         }
-        final var matcher = EXTENDED_VALUE.matcher(parameter.getValue());
+        final var matcher = EXTENDED_VALUE.matcher(value);
         return matcher.matches() ? toFileName(percentDecode(matcher.group(1))) : null;
     }
 

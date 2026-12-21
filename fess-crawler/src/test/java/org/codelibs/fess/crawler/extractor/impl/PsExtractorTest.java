@@ -349,6 +349,41 @@ public class PsExtractorTest extends PlainTestCase {
     }
 
     @Test
+    public void test_getText_pdfQuoteOperator() {
+        // ' moves to the next line and shows the string: every line after the first is written this way.
+        final String ps = "%!PS\nBT\n(first)Tj\n40 TL\n(second line)'\n(third)'\nET\n";
+        assertEquals("first second line third", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_pdfQuoteOperatorOnly() {
+        assertEquals("only", getContent("%!PS\n(only)'\n"));
+    }
+
+    @Test
+    public void test_getText_pdfDoubleQuoteOperator() {
+        // " takes the word spacing and the character spacing before the string.
+        final String ps = "%!PS\nBT\n(first)Tj\n1 2 (second line)\"\n0.5 0 (third)\"\nET\n";
+        assertEquals("first second line third", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_quoteOperatorsDropControlCharacters() {
+        final String ps = "%!PS\n(Text)'\n<0800010203040501>'\n1 2 <0F0607090A0B0C0D>\"\n(More)\"\n";
+        assertEquals("Text More", getContent(ps));
+    }
+
+    @Test
+    public void test_getText_quoteOperatorsDefinedInProlog() {
+        // The prolog of ps2write defines ' and " as procedures; only their use on a page shows text.
+        final String ps = "%!PS-Adobe-3.0\n%%BeginProlog\n" //
+                + "/'{//T* exec//ShowText exec//ShowTextEnd exec}bind def\n" //
+                + "/\"{3 2 roll//Tw exec exch//Tc exec//' exec}bind def\n%%EndProlog\n" //
+                + "5 0 obj\n<</Length 80>>stream\nq BT\n(line one)Tj\n40 TL\n(line two)'\n1 2 (line three)\"\nET Q\nendstream\nendobj\n";
+        assertEquals("line one line two line three", getContent(ps));
+    }
+
+    @Test
     public void test_getText_skipsInlineImageData() {
         final String ps = "%!PS\n" + "BI\n/IM true\n/W 8\n/H 8\n/BPC 1\n/F[/A85\n/CCF]\n" //
                 + "ID\n-D7(mh9%QaVo(-l\n[<{%o6X#jr~>\nEI\n" //

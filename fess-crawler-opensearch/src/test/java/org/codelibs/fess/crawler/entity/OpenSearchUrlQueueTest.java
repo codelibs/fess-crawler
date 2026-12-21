@@ -66,6 +66,33 @@ public class OpenSearchUrlQueueTest extends PlainTestCase {
         assertFalse(json.contains("logUrl"));
     }
 
+    /** The charset that the URL is encoded in is kept with the queue, and restored from it. */
+    @Test
+    public void test_encoding_storedAndRestored() throws Exception {
+        final OpenSearchUrlQueue urlQueue = new OpenSearchUrlQueue();
+        urlQueue.setSessionId("s1");
+        urlQueue.setUrl("http://example.com/%93%FA.pdf");
+        urlQueue.setEncoding("Shift_JIS");
+        final XContentBuilder builder = jsonBuilder().value(urlQueue);
+        builder.flush();
+        assertTrue(builder.toString().contains("\"encoding\":\"Shift_JIS\""));
+
+        final Map<String, Object> source = new HashMap<>();
+        source.put(OpenSearchUrlQueue.URL, urlQueue.getUrl());
+        source.put(OpenSearchUrlQueue.ENCODING, "Shift_JIS");
+        final OpenSearchUrlQueue restored = BeanUtil.copyMapToNewBean(source, OpenSearchUrlQueue.class);
+        assertEquals("Shift_JIS", restored.getEncoding());
+    }
+
+    @Test
+    public void test_encoding_notStoredWithoutOne() throws Exception {
+        final OpenSearchUrlQueue urlQueue = new OpenSearchUrlQueue();
+        urlQueue.setSessionId("s1");
+        final XContentBuilder builder = jsonBuilder().value(urlQueue);
+        builder.flush();
+        assertFalse(builder.toString().contains("encoding"));
+    }
+
     @Test
     public void test_toString_withoutUserInfo() {
         final OpenSearchUrlQueue urlQueue = new OpenSearchUrlQueue();

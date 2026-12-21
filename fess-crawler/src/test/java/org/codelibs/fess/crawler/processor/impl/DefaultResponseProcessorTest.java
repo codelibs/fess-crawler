@@ -30,11 +30,14 @@ import java.util.Set;
 import org.codelibs.fess.crawler.CrawlerContext;
 import org.codelibs.fess.crawler.builder.RequestDataBuilder;
 import org.codelibs.fess.crawler.container.CrawlerContainer;
+import org.codelibs.fess.crawler.entity.AccessResult;
 import org.codelibs.fess.crawler.entity.RequestData;
 import org.codelibs.fess.crawler.entity.ResponseData;
+import org.codelibs.fess.crawler.entity.ResultData;
 import org.codelibs.fess.crawler.entity.UrlQueue;
 import org.codelibs.fess.crawler.entity.UrlQueueImpl;
 import org.codelibs.fess.crawler.filter.UrlFilter;
+import org.codelibs.fess.crawler.service.DataService;
 import org.codelibs.fess.crawler.service.UrlQueueService;
 import org.codelibs.fess.crawler.util.CrawlingParameterUtil;
 import org.dbflute.utflute.core.PlainTestCase;
@@ -189,6 +192,53 @@ public class DefaultResponseProcessorTest extends PlainTestCase {
             assertEquals(Float.valueOf(3.0f), Float.valueOf(captor.getValue().get(0).getWeight()));
         } finally {
             CrawlingParameterUtil.setUrlQueueService(null);
+        }
+    }
+
+    /**
+     * The child URLs carry the charset that they are encoded in, which is that of the response they are found in.
+     * It is not the charset of the data that the transformer returns, such as the UTF-8 of Fess.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    public void test_processResult_childUrlsCarryTheCharsetOfTheResponse() {
+        final DefaultResponseProcessor processor = new DefaultResponseProcessor();
+        final CrawlerContainer crawlerContainer = mock(CrawlerContainer.class);
+        when(crawlerContainer.getComponent("urlQueue")).thenAnswer(invocation -> new UrlQueueImpl<>());
+        when(crawlerContainer.getComponent("accessResult")).thenReturn(mock(AccessResult.class));
+        processor.crawlerContainer = crawlerContainer;
+        processor.urlQueueWeigher = (sessionId, childList) -> {};
+
+        final UrlFilter urlFilter = mock(UrlFilter.class);
+        when(urlFilter.match(anyString())).thenReturn(true);
+        final CrawlerContext crawlerContext = new CrawlerContext();
+        crawlerContext.setSessionId("test-session");
+        crawlerContext.setUrlFilter(urlFilter);
+        final UrlQueueService<UrlQueue<?>> urlQueueService = mock(UrlQueueService.class);
+        final DataService<AccessResult<?>> dataService = mock(DataService.class);
+        CrawlingParameterUtil.setCrawlerContext(crawlerContext);
+        CrawlingParameterUtil.setUrlQueueService(urlQueueService);
+        CrawlingParameterUtil.setDataService(dataService);
+        try {
+            final UrlQueueImpl<Long> urlQueue = new UrlQueueImpl<>();
+            urlQueue.setUrl("http://example.com/");
+            final ResponseData responseData = new ResponseData();
+            responseData.setUrl("http://example.com/");
+            responseData.setCharSet("Shift_JIS");
+            final ResultData resultData = new ResultData();
+            resultData.setEncoding("UTF-8");
+            resultData.addUrl(RequestDataBuilder.newRequestData().get().url("http://example.com/%93%FA.pdf").build());
+
+            processor.processResult(urlQueue, responseData, resultData);
+
+            final org.mockito.ArgumentCaptor<List<UrlQueue<?>>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+            verify(urlQueueService, times(1)).offerAll(anyString(), captor.capture());
+            assertEquals(1, captor.getValue().size());
+            assertEquals("Shift_JIS", captor.getValue().get(0).getEncoding());
+        } finally {
+            CrawlingParameterUtil.setCrawlerContext(null);
+            CrawlingParameterUtil.setUrlQueueService(null);
+            CrawlingParameterUtil.setDataService(null);
         }
     }
 }

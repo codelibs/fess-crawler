@@ -165,6 +165,33 @@ public class ClientFileNameTest extends PlainTestCase {
         }
     }
 
+    /** Bytes of UTF-8 are not read as the charset of the page, which reads any bytes. */
+    @Test
+    public void test_hc5_urlQueueEncoding_utf8() throws Exception {
+        assertUrlQueueEncoding("Shift_JIS", "/%E6%97%A5.txt", "\u65e5.txt");
+    }
+
+    /** Bytes that neither UTF-8 nor the charset of the page reads are kept. */
+    @Test
+    public void test_hc5_urlQueueEncoding_unreadable() throws Exception {
+        assertUrlQueueEncoding("EUC-JP", "/%93%FA.txt", "%93%FA.txt");
+        assertUrlQueueEncoding(null, "/%93%FA.txt", "%93%FA.txt");
+    }
+
+    private void assertUrlQueueEncoding(final String encoding, final String path, final String expected) throws Exception {
+        final HttpServer server = startHttpServer();
+        final UrlQueueImpl<Long> urlQueue = new UrlQueueImpl<>();
+        urlQueue.setEncoding(encoding);
+        CrawlingParameterUtil.setUrlQueue(urlQueue);
+        try (Hc5HttpClient client = createClient(Hc5HttpClient.class)) {
+            client.init();
+            assertFileName(expected, client, server, path);
+        } finally {
+            CrawlingParameterUtil.setUrlQueue(null);
+            server.stop(0);
+        }
+    }
+
     private void assertHttpFileName(final HcHttpClient client) throws Exception {
         final HttpServer server = startHttpServer();
         try (client) {

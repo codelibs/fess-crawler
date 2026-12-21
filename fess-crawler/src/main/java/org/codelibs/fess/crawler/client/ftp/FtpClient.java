@@ -317,6 +317,7 @@ public class FtpClient extends AbstractCrawlerClient {
                 }
             }
         }
+        ftpClientQueue.clear();
         ftpClientKeys.clear();
         if (logger.isDebugEnabled()) {
             logger.debug("FTP client closed");

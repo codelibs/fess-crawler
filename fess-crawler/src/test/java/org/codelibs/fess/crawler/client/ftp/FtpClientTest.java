@@ -449,6 +449,36 @@ public class FtpClientTest extends PlainTestCase {
         }
     }
 
+    /** A client that is closed and used again connects again, and does not take a client that was disconnected by the close. */
+    @Test
+    public void test_doGet_afterClose() throws Exception {
+        FtpServer server = null;
+        try {
+            final String username = "testuser";
+            final String password = "testpass";
+            server = startFtpServer(FTP_PORT, username, password);
+            final Map<String, Object> params = new HashMap<String, Object>();
+            final FtpAuthentication auth = new FtpAuthentication();
+            auth.setUsername(username);
+            auth.setPassword(password);
+            params.put(FtpClient.FTP_AUTHENTICATIONS_PROPERTY, new FtpAuthentication[] { auth });
+            ftpClient.setInitParameterMap(params);
+            try (ResponseData responseData = ftpClient.doGet("ftp://localhost:" + FTP_PORT + "/text1.txt")) {
+                assertEquals(200, responseData.getHttpStatusCode());
+            }
+            ftpClient.close();
+            assertEquals(0, ftpClient.ftpClientQueue.size());
+            ftpClient.setInitParameterMap(params);
+            try (ResponseData responseData = ftpClient.doGet("ftp://localhost:" + FTP_PORT + "/text1.txt")) {
+                assertEquals(200, responseData.getHttpStatusCode());
+            }
+        } finally {
+            if (server != null) {
+                server.stop();
+            }
+        }
+    }
+
     @Test
     public void test_doHead_root_dir() throws Exception {
         FtpServer server = null;

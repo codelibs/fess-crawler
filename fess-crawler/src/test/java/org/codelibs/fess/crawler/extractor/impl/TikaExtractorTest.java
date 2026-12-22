@@ -47,9 +47,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import org.apache.commons.io.output.DeferredFileOutputStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tika.io.TikaInputStream;
@@ -477,6 +480,7 @@ public class TikaExtractorTest extends PlainTestCase {
         final InputStream in = ResourceUtil.getResourceAsStream("extractor/zip/test_size.zip");
         tikaExtractor.maxCompressionRatio = 1;
         tikaExtractor.maxUncompressionSize = 10000;
+        tikaExtractor.setMaxZipBombTextLength(0);
         try {
             tikaExtractor.getText(in, null);
             fail();
@@ -500,6 +504,7 @@ public class TikaExtractorTest extends PlainTestCase {
                 .singleton("tikaExtractor", TikaExtractor.class)
                 .singleton("xmlExtractor", XmlExtractor.class);
         final TikaExtractor extractor = container.getComponent("tikaExtractor");
+        extractor.setMaxZipBombTextLength(0);
 
         final ByteArrayOutputStream zip = new ByteArrayOutputStream();
         try (ZipOutputStream out = new ZipOutputStream(zip)) {
@@ -1748,6 +1753,92 @@ public class TikaExtractorTest extends PlainTestCase {
         Assertions.assertTrue(size > 4500 && size <= 5000, "the text is cut at the limit: " + size);
     }
 
+    // the text that was written before the zip bomb check stopped the parser is kept up to 1,000,000 characters
+    @Test
+    public void test_getText_zipBombKeepsTheBeginningOfTheText() throws IOException {
+        final byte[] zip = zip("lines.txt", ("headword " + "repeatedword ".repeat(500_000)).getBytes(StandardCharsets.UTF_8));
+
+        final String content = tikaExtractor.getText(new ByteArrayInputStream(zip), null).getContent();
+
+        Assertions.assertTrue(content.startsWith("lines.txt headword repeatedword"), content.substring(0, 50));
+        Assertions.assertTrue(content.length() > 999_000 && content.length() <= 1_000_000, "length=" + content.length());
+    }
+
+    @Test
+    public void test_getText_zipBombTextLength() throws IOException {
+        // emojis, which are 2 chars each: one of the two lengths is in the middle of a pair
+        final byte[] zip = zip("emoji.txt", "\uD83D\uDE00".repeat(2_000_000).getBytes(StandardCharsets.UTF_8));
+        for (final int length : new int[] { 1000, 1001 }) {
+            tikaExtractor.setMaxZipBombTextLength(length);
+
+            final String content = tikaExtractor.getText(new ByteArrayInputStream(zip), null).getContent();
+
+            Assertions.assertTrue(content.length() > length - 10 && content.length() <= length, "length=" + content.length());
+            Assertions.assertTrue(content.codePoints().noneMatch(c -> c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE),
+                    "a surrogate pair is cut: length=" + length);
+        }
+    }
+
+    // with no text to keep, the extraction fails at once, without the retries for a blank content and without
+    // reading the bytes of the source as its text
+    @Test
+    public void test_getText_zipBombWithoutTextToKeep() throws IOException {
+        final ByteArrayOutputStream gzip = new ByteArrayOutputStream();
+        try (GZIPOutputStream out = new GZIPOutputStream(gzip)) {
+            out.write(" ".repeat(5_000_000).getBytes(StandardCharsets.UTF_8));
+        }
+        final AtomicInteger parseCount = new AtomicInteger();
+        final TikaExtractor extractor = new TikaExtractor() {
+            @Override
+            protected TikaInputStream openTikaInput(final byte[] bytes, final java.io.File tempFile) throws IOException {
+                parseCount.incrementAndGet();
+                return super.openTikaInput(bytes, tempFile);
+            }
+        };
+        extractor.crawlerContainer = tikaExtractor.crawlerContainer;
+        extractor.setReadAsTextIfFailed(true);
+        extractor.init();
+
+        try {
+            extractor.getText(new ByteArrayInputStream(gzip.toByteArray()), null);
+            fail();
+        } catch (final ExtractException e) {
+            Assertions.assertTrue(e.getMessage().contains("reason=zipBombDetected"), e.getMessage());
+        }
+        assertEquals(1, parseCount.get());
+    }
+
+    // the text that the parser wrote is spooled to a file, which is deleted whether the beginning of it is kept or not
+    @Test
+    public void test_getText_zipBombTextFileIsDeleted() throws Exception {
+        final List<java.io.File> spooledFiles = new ArrayList<>();
+        final TikaExtractor extractor = new TikaExtractor() {
+            @Override
+            protected InputStream getContentStream(final DeferredFileOutputStream dfos) throws IOException {
+                spooledFiles.add(dfos.getFile());
+                return super.getContentStream(dfos);
+            }
+        };
+        extractor.crawlerContainer = tikaExtractor.crawlerContainer;
+        extractor.setMemorySize(1000);
+        extractor.init();
+        final byte[] zip = zip("a.txt", "a".repeat(5_000_000).getBytes(StandardCharsets.UTF_8));
+
+        extractor.getText(new ByteArrayInputStream(zip), null);
+        extractor.setMaxZipBombTextLength(0);
+        Assertions.assertThrows(ExtractException.class, () -> extractor.getText(new ByteArrayInputStream(zip), null));
+
+        assertEquals(2, spooledFiles.size());
+        for (final java.io.File file : spooledFiles) {
+            Assertions.assertNotNull(file);
+            // the file is deleted in background
+            for (int i = 0; i < 100 && file.exists(); i++) {
+                Thread.sleep(50);
+            }
+            Assertions.assertFalse(file.exists(), file.getAbsolutePath());
+        }
+    }
+
     // A zip of 3-byte characters (hiragana here; NUL bytes are no longer read as a text by Tika 4.3) is 3 bytes each in UTF-8, so its text reached maxTextBytes before Tika's
     // zip bomb check (characters against the source bytes) could find it, and the zip was indexed with the entry name
     @Test
@@ -1757,6 +1848,7 @@ public class TikaExtractorTest extends PlainTestCase {
         tikaExtractor.maxUncompressionSize = 1_000_000;
         // the cut at 666,666 characters comes before the check at zip.length * 100 (about 1,020,000) characters
         tikaExtractor.setMaxTextBytes(2_000_000);
+        tikaExtractor.setMaxZipBombTextLength(0);
         Assertions.assertTrue(2_000_000 / 3 < zip.length * 100L, "zip=" + zip.length);
 
         try {
@@ -1776,6 +1868,7 @@ public class TikaExtractorTest extends PlainTestCase {
         tikaExtractor.maxCompressionRatio = 100;
         tikaExtractor.maxUncompressionSize = 1_000_000;
         tikaExtractor.setMaxTextBytes(800_000);
+        tikaExtractor.setMaxZipBombTextLength(0);
         Assertions.assertTrue(800_000 < zip.length * 100L, "zip=" + zip.length);
 
         try {

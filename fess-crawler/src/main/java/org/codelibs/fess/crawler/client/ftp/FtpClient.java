@@ -391,36 +391,37 @@ public class FtpClient extends AbstractCrawlerClient {
             client = getClient(ftpInfo);
 
             FTPFile file = null;
-            client.changeWorkingDirectory(ftpInfo.getParent());
-            validateRequest(client);
+            try {
+                client.changeWorkingDirectory(ftpInfo.getParent());
+                validateRequest(client);
 
-            if (ftpInfo.getName() == null) {
-                // root directory
-                final Set<RequestData> requestDataSet = new HashSet<>();
-                if (includeContent) {
-                    try {
+                if (ftpInfo.getName() == null) {
+                    // root directory
+                    final Set<RequestData> requestDataSet = new HashSet<>();
+                    if (includeContent) {
                         final FTPFile[] files = client.listFiles(ftpInfo.getParent(), FTPFileFilters.NON_NULL);
                         validateRequest(client);
                         for (final FTPFile f : files) {
                             final String childUri = ftpInfo.toChildUrl(f.getName());
                             requestDataSet.add(RequestDataBuilder.newRequestData().get().url(childUri).build());
                         }
-                    } catch (final IOException e) {
-                        disconnectInternalClient(client);
-                        throw new CrawlingAccessException("Could not access " + UserInfoUtil.removeUserInfo(uri), e);
+                    }
+                    ftpClientQueue.offer(client);
+                    throw new ChildUrlsException(requestDataSet, this.getClass().getName() + "#getResponseData");
+                }
+
+                final FTPFile[] files = client.listFiles(null, FTPFileFilters.NON_NULL);
+                validateRequest(client);
+                for (final FTPFile f : files) {
+                    if (ftpInfo.getName().equals(f.getName())) {
+                        file = f;
+                        break;
                     }
                 }
-                ftpClientQueue.offer(client);
-                throw new ChildUrlsException(requestDataSet, this.getClass().getName() + "#getResponseData");
-            }
-
-            final FTPFile[] files = client.listFiles(null, FTPFileFilters.NON_NULL);
-            validateRequest(client);
-            for (final FTPFile f : files) {
-                if (ftpInfo.getName().equals(f.getName())) {
-                    file = f;
-                    break;
-                }
+            } catch (final IOException | CrawlingAccessException e) {
+                // the connection is neither kept nor in use any more, so it is closed
+                disconnectInternalClient(client);
+                throw e;
             }
 
             updateResponseData(uri, includeContent, responseData, client, ftpInfo, file);
@@ -594,6 +595,9 @@ public class FtpClient extends AbstractCrawlerClient {
                         final String childUri = ftpInfo.toChildUrl(f.getName());
                         requestDataSet.add(RequestDataBuilder.newRequestData().get().url(childUri).build());
                     }
+                } catch (final CrawlingAccessException e) {
+                    disconnectInternalClient(client);
+                    throw e;
                 } catch (final IOException e) {
                     disconnectInternalClient(client);
                     throw new CrawlingAccessException("Could not access " + UserInfoUtil.removeUserInfo(uri), e);
@@ -764,7 +768,8 @@ public class FtpClient extends AbstractCrawlerClient {
             ftpClient.setFileType(FTP.BINARY_FILE_TYPE);
             ftpClientKeys.put(ftpClient, key);
             return ftpClient;
-        } catch (final IOException e) {
+        } catch (final IOException | CrawlerSystemException e) {
+            // a refused greeting or login is not an IOException, and the connection of it is closed as well
             if (ftpClient != null) {
                 try {
                     ftpClient.disconnect();

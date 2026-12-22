@@ -121,6 +121,17 @@ public class ZipEntryNameParserTest extends PlainTestCase {
         assertNames(zip(entries), "a.zip", entries.keySet().toArray(String[]::new));
     }
 
+    /** UTF-8 names of two-byte characters without the flag, added to an archive of another charset. */
+    @Test
+    public void test_twoByteUtf8NamesBesideLegacyName() throws Exception {
+        final Map<String, byte[]> entries = new LinkedHashMap<>();
+        for (final String name : new String[] { "отчет.txt", "договор.txt", "бюджет.txt" }) {
+            entries.put(name, name.getBytes(StandardCharsets.UTF_8));
+        }
+        entries.put("請求書.txt", "請求書.txt".getBytes(CP932));
+        assertNames(zip(entries), "a.zip", entries.keySet().toArray(String[]::new));
+    }
+
     @Test
     public void test_utf8FlaggedNames() throws Exception {
         final String[] names = { "帳票.txt", "名簿.txt" };

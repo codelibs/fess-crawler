@@ -71,9 +71,11 @@ class ZipEntryNameParser extends ParserDecorator {
     private static final List<Charset> CJK_CHARSETS =
             List.of(Charset.forName("windows-31j"), Charset.forName("GBK"), Charset.forName("x-windows-949"), Charset.forName("Big5"));
 
-    /** The names of the answers of the detector for the East Asian charsets. */
-    private static final Set<String> EAST_ASIAN_CHARSET_NAMES =
-            Set.of("windows-31j", "Shift_JIS", "GBK", "GB18030", "x-windows-949", "EUC-KR", "Big5");
+    /**
+     * The answers of the detector that are taken as they are: Shift_JIS, GBK and CP949. A Big5 answer is compared
+     * again on purpose, because a few bytes of GBK are often taken for Big5.
+     */
+    private static final Set<String> TRUSTED_CHARSET_NAMES = Set.of("windows-31j", "GB18030", "x-windows-949");
 
     ZipEntryNameParser() {
         super(new ZipParser());
@@ -155,7 +157,8 @@ class ZipEntryNameParser extends ParserDecorator {
 
     private static Charset detectCharset(final List<byte[]> names, final String resourceName, final EncodingDetector detector,
             final ParseContext context) throws IOException {
-        final Set<ByteBuffer> parts = nameParts(names);
+        // a name that is valid UTF-8 as well may be UTF-8, so it does not take part in the judgment
+        final Set<String> parts = nameParts(names.stream().filter(name -> decode(name, StandardCharsets.UTF_8) == null).toList());
         final Charset charset = charsetOfArchiveName(parts, resourceName);
         if (charset != null) {
             return charset;
@@ -168,11 +171,11 @@ class ZipEntryNameParser extends ParserDecorator {
     }
 
     /**
-     * The charset detector can take a few bytes of East Asian text for a rare charset. Unless it answers one of the usual
-     * East Asian charsets, the text quality model of Tika compares its decode with the ones of those charsets.
+     * The charset detector can take a few bytes of East Asian text for another charset. Unless its answer is trusted, the
+     * text quality model of Tika compares its decode with the ones of the East Asian charsets.
      */
     private static Charset checkEastAsian(final Charset detected, final byte[] sample) throws IOException {
-        if (detected != null && EAST_ASIAN_CHARSET_NAMES.contains(detected.name())) {
+        if (detected != null && TRUSTED_CHARSET_NAMES.contains(detected.name())) {
             return detected;
         }
         final JunkDetector junkDetector = JunkDetector.loadFromClasspath();
@@ -192,15 +195,15 @@ class ZipEntryNameParser extends ParserDecorator {
      * Returns the distinct directory and file names that have a non-ASCII byte, without their extensions. A slash and a
      * dot are never the second byte of a character of the East Asian charsets, so the bytes can be cut at them.
      */
-    private static Set<ByteBuffer> nameParts(final List<byte[]> names) {
-        final Set<ByteBuffer> parts = new LinkedHashSet<>();
+    private static Set<String> nameParts(final List<byte[]> names) {
+        final Set<String> parts = new LinkedHashSet<>();
         for (final byte[] name : names) {
             int from = 0;
             for (int i = 0; i <= name.length; i++) {
                 if (i == name.length || name[i] == '/') {
                     final byte[] part = stripExtension(Arrays.copyOfRange(name, from, i));
                     if (hasHighByte(part, 0)) {
-                        parts.add(ByteBuffer.wrap(part));
+                        parts.add(toKey(part));
                     }
                     from = i + 1;
                 }
@@ -223,7 +226,7 @@ class ZipEntryNameParser extends ParserDecorator {
      * Returns the charset that reads one of the parts as the name of the archive without its extension, or null. A file
      * that is compressed on its own gives the archive its name, and such an archive can have too few bytes to detect.
      */
-    private static Charset charsetOfArchiveName(final Set<ByteBuffer> parts, final String resourceName) {
+    private static Charset charsetOfArchiveName(final Set<String> parts, final String resourceName) {
         if (resourceName == null) {
             return null;
         }
@@ -234,8 +237,8 @@ class ZipEntryNameParser extends ParserDecorator {
         }
         name = Normalizer.normalize(name, Normalizer.Form.NFC);
         for (final Charset charset : CJK_CHARSETS) {
-            for (final ByteBuffer part : parts) {
-                if (name.equals(decode(part.array(), charset))) {
+            for (final String part : parts) {
+                if (name.equals(decode(toBytes(part), charset))) {
                     return charset;
                 }
             }
@@ -243,18 +246,27 @@ class ZipEntryNameParser extends ParserDecorator {
         return null;
     }
 
-    private static byte[] sample(final Set<ByteBuffer> parts) {
+    private static byte[] sample(final Set<String> parts) {
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
         do {
-            for (final ByteBuffer part : parts) {
+            for (final String part : parts) {
                 if (out.size() >= MAX_SAMPLE_SIZE) {
                     break;
                 }
-                out.writeBytes(part.array());
+                out.writeBytes(toBytes(part));
                 out.write('\n');
             }
         } while (out.size() < MIN_SAMPLE_SIZE && !parts.isEmpty());
         return out.toByteArray();
+    }
+
+    /** The bytes as a map key. A String is comparable, so names with the same hash code stay cheap to look up. */
+    private static String toKey(final byte[] bytes) {
+        return new String(bytes, StandardCharsets.ISO_8859_1);
+    }
+
+    private static byte[] toBytes(final String key) {
+        return key.getBytes(StandardCharsets.ISO_8859_1);
     }
 
     private static boolean hasHighByte(final byte[] bytes, final int from) {
@@ -284,7 +296,7 @@ class ZipEntryNameParser extends ParserDecorator {
 
         private final EncodingDetector delegate;
 
-        private final Set<ByteBuffer> names = new LinkedHashSet<>();
+        private final Set<String> names = new LinkedHashSet<>();
 
         private final Charset charset;
 
@@ -296,8 +308,9 @@ class ZipEntryNameParser extends ParserDecorator {
             this.charset = charset;
             int maxLength = 0;
             for (final byte[] name : names) {
-                if (decode(name, charset) != null) {
-                    this.names.add(ByteBuffer.wrap(name));
+                // beside other charsets than GBK, a valid UTF-8 name is left to the other detector
+                if (decode(name, charset) != null && (charset.name().startsWith("GB") || decode(name, StandardCharsets.UTF_8) == null)) {
+                    this.names.add(toKey(name));
                     maxLength = Math.max(maxLength, name.length);
                 }
             }
@@ -314,7 +327,7 @@ class ZipEntryNameParser extends ParserDecorator {
             } finally {
                 tis.reset();
             }
-            if (names.contains(ByteBuffer.wrap(probe))) {
+            if (names.contains(toKey(probe))) {
                 return List.of(new EncodingResult(charset, 1.0f));
             }
             return delegate.detect(tis, metadata, context);

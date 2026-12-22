@@ -30,6 +30,7 @@ import java.util.stream.Stream;
 import org.apache.ftpserver.FtpServer;
 import org.apache.ftpserver.FtpServerFactory;
 import org.apache.ftpserver.ftplet.FtpException;
+import org.apache.ftpserver.ftplet.FtpStatistics;
 import org.apache.ftpserver.ftplet.UserManager;
 import org.apache.ftpserver.impl.DefaultFtpServer;
 import org.apache.ftpserver.listener.ListenerFactory;
@@ -42,6 +43,7 @@ import org.codelibs.fess.crawler.container.StandardCrawlerContainer;
 import org.codelibs.fess.crawler.entity.RequestData;
 import org.codelibs.fess.crawler.entity.ResponseData;
 import org.codelibs.fess.crawler.exception.ChildUrlsException;
+import org.codelibs.fess.crawler.exception.CrawlerLoginFailureException;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 import org.codelibs.fess.crawler.helper.impl.MimeTypeHelperImpl;
 import org.dbflute.utflute.core.PlainTestCase;
@@ -503,6 +505,71 @@ public class FtpClientTest extends PlainTestCase {
                 server.stop();
             }
         }
+    }
+
+    /** A request that the server refuses closes its connection to the server. */
+    @Test
+    public void test_doGet_noParentDirectory_closesTheConnection() throws Exception {
+        FtpServer server = null;
+        try {
+            final String username = "testuser";
+            final String password = "testpass";
+            server = startFtpServer(FTP_PORT, username, password);
+            ftpClient.setInitParameterMap(authenticationParams(username, password));
+            for (int i = 0; i < 3; i++) {
+                try {
+                    ftpClient.doGet("ftp://localhost:" + FTP_PORT + "/nodir/text1.txt").close();
+                    fail();
+                } catch (final CrawlingAccessException e) {
+                    // expected
+                }
+            }
+            assertEquals(0, waitForConnectionsToClose(server));
+        } finally {
+            if (server != null) {
+                server.stop();
+            }
+        }
+    }
+
+    /** A login that the server refuses closes its connection to the server. */
+    @Test
+    public void test_doGet_loginFailure_closesTheConnection() throws Exception {
+        FtpServer server = null;
+        try {
+            server = startFtpServer(FTP_PORT, "testuser", "testpass");
+            ftpClient.setInitParameterMap(authenticationParams("testuser", "wrongpass"));
+            for (int i = 0; i < 3; i++) {
+                try {
+                    ftpClient.doGet("ftp://localhost:" + FTP_PORT + "/text1.txt").close();
+                    fail();
+                } catch (final CrawlerLoginFailureException e) {
+                    // expected
+                }
+            }
+            assertEquals(0, waitForConnectionsToClose(server));
+        } finally {
+            if (server != null) {
+                server.stop();
+            }
+        }
+    }
+
+    private Map<String, Object> authenticationParams(final String username, final String password) {
+        final Map<String, Object> params = new HashMap<String, Object>();
+        final FtpAuthentication auth = new FtpAuthentication();
+        auth.setUsername(username);
+        auth.setPassword(password);
+        params.put(FtpClient.FTP_AUTHENTICATIONS_PROPERTY, new FtpAuthentication[] { auth });
+        return params;
+    }
+
+    private int waitForConnectionsToClose(final FtpServer server) throws InterruptedException {
+        final FtpStatistics statistics = ((DefaultFtpServer) server).getServerContext().getFtpStatistics();
+        for (int i = 0; i < 40 && statistics.getCurrentConnectionNumber() > 0; i++) {
+            Thread.sleep(50);
+        }
+        return statistics.getCurrentConnectionNumber();
     }
 
     @Test

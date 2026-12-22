@@ -31,6 +31,7 @@ import org.apache.ftpserver.FtpServer;
 import org.apache.ftpserver.FtpServerFactory;
 import org.apache.ftpserver.ftplet.FtpException;
 import org.apache.ftpserver.ftplet.UserManager;
+import org.apache.ftpserver.impl.DefaultFtpServer;
 import org.apache.ftpserver.listener.ListenerFactory;
 import org.apache.ftpserver.usermanager.impl.BaseUser;
 import org.codelibs.core.io.InputStreamUtil;
@@ -405,6 +406,31 @@ public class FtpClientTest extends PlainTestCase {
             assertNotNull(responseData.getLastModified());
             assertTrue(responseData.getLastModified().getTime() < new Date().getTime());
             assertNull(responseData.getResponseBody());
+        } finally {
+            if (server != null) {
+                server.stop();
+            }
+        }
+    }
+
+    /** A HEAD request of a file leaves its connection to the server for the next request. */
+    @Test
+    public void test_doHead_file_keepsTheConnection() throws Exception {
+        FtpServer server = null;
+        try {
+            final String username = "testuser";
+            final String password = "testpass";
+            server = startFtpServer(FTP_PORT, username, password);
+            final Map<String, Object> params = new HashMap<String, Object>();
+            final FtpAuthentication auth = new FtpAuthentication();
+            auth.setUsername(username);
+            auth.setPassword(password);
+            params.put(FtpClient.FTP_AUTHENTICATIONS_PROPERTY, new FtpAuthentication[] { auth });
+            ftpClient.setInitParameterMap(params);
+            for (int i = 0; i < 3; i++) {
+                ftpClient.doHead("ftp://localhost:" + FTP_PORT + "/text1.txt").close();
+            }
+            assertEquals(1, ((DefaultFtpServer) server).getServerContext().getFtpStatistics().getTotalLoginNumber());
         } finally {
             if (server != null) {
                 server.stop();

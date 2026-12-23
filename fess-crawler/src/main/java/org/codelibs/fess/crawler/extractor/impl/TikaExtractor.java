@@ -30,6 +30,8 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.Reader;
+import java.io.StringReader;
+import java.io.StringWriter;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -42,12 +44,15 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.output.DeferredFileOutputStream;
 import org.apache.commons.lang3.SystemUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tika.config.OutputLimits;
@@ -257,6 +262,13 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * the 37,000,000 bytes that OpenSearchDataService accepts.
      */
     protected long maxTextBytes = 36_000_000L;
+
+    /**
+     * The maximum number of characters that is kept of the text of a document that is taken for a zip bomb, which is the
+     * text written before the zip bomb check stopped the parser. 0 or less, the default, keeps none, and the extraction
+     * fails with {@code reason=zipBombDetected}.
+     */
+    protected int maxZipBombTextLength = 0;
 
     /**
      * Max size of an alpha-numeric term.
@@ -670,13 +682,14 @@ public class TikaExtractor extends PasswordBasedExtractor {
 
                 final ParseContext parseContext = createParseContext(parser, params);
 
+                final AtomicBoolean zipBombStopped = new AtomicBoolean();
                 String content;
                 try {
-                    content = getContent(writer -> {
+                    content = getContent(noteZipBomb(writer -> {
                         try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                             parser.parse(in, new BodyContentHandler(writer), firstMetadata, parseContext);
                         }
-                    }, normalizeText, resourceName);
+                    }, zipBombStopped), normalizeText, resourceName);
                 } catch (final TikaException e) {
                     if (!isOcrInputRejected(e)) {
                         throw e;
@@ -692,11 +705,11 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     final Metadata retryMetadata = createMetadata(resourceName, contentType, contentEncoding, password);
                     metadata = retryMetadata;
                     parsedMetadata[0] = retryMetadata;
-                    content = getContent(writer -> {
+                    content = getContent(noteZipBomb(writer -> {
                         try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
                             parser.parse(in, new BodyContentHandler(writer), retryMetadata, skipOcrParseContext);
                         }
-                    }, normalizeText, resourceName);
+                    }, zipBombStopped), normalizeText, resourceName);
                 }
                 if (StringUtil.isBlank(content)) {
                     // OCR is slow and has already run in the first parse, so the retries skip it.
@@ -783,7 +796,10 @@ public class TikaExtractor extends PasswordBasedExtractor {
                 }
                 extractData.putValue("Content-Length", Long.toString(contentLength));
 
-                warnEmbeddedZipBomb(metadata, resourceName);
+                // when the zip bomb check stopped the parser itself, the warning of the truncated text has reported it
+                if (!zipBombStopped.get()) {
+                    warnEmbeddedZipBomb(metadata, resourceName);
+                }
 
                 // The tk: keys (and the X-TIKA: ones they are migrated to) are Tika's internal bookkeeping, and so are the
                 // zip: ones (e.g. zip:detector-zip-file-opened=true on every OOXML file), which would end up in the content
@@ -844,7 +860,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * document, keeps the text that was written before the limit was reached, and records the exception in the
      * metadata, which is not copied to the extracted data. Without this report the text of the archive is cut
      * without a trace (a nested zip is cut at the zip bomb threshold, whereas the same zip bomb at the top level
-     * fails with {@code reason=zipBombDetected}).
+     * fails with {@code reason=zipBombDetected}, or is cut at {@link #maxZipBombTextLength} when that is set).
      *
      * @param metadata the metadata of the parse
      * @param resourceName the resource name, or {@code null}
@@ -915,6 +931,19 @@ public class TikaExtractor extends PasswordBasedExtractor {
             }
         }
         return false;
+    }
+
+    private ContentWriter noteZipBomb(final ContentWriter out, final AtomicBoolean zipBombStopped) {
+        return writer -> {
+            try {
+                out.accept(writer);
+            } catch (final IOException | TikaException | SAXException | RuntimeException e) {
+                if (isZipBomb(e)) {
+                    zipBombStopped.set(true);
+                }
+                throw e;
+            }
+        };
     }
 
     /**
@@ -1265,7 +1294,8 @@ public class TikaExtractor extends PasswordBasedExtractor {
     }
 
     /**
-     * Returns a content from a writer.
+     * Returns a content from a writer. When a zip bomb is suspected and {@link #maxZipBombTextLength} is more than 0, the
+     * content is the beginning of the text written until then, up to that number of characters.
      *
      * @param out A content writer.
      * @param normalizeText If true, normalize a text.
@@ -1282,10 +1312,26 @@ public class TikaExtractor extends PasswordBasedExtractor {
             try {
                 out.accept(limitWriter);
             } catch (final IOException | TikaException | SAXException | RuntimeException e) {
+                // the zip bomb check has stopped the parser, and the beginning of what it wrote can be kept
+                if (maxZipBombTextLength > 0 && isZipBomb(e)) {
+                    writer.flush();
+                    final String content = readZipBombText(dfos, normalizeText);
+                    if (StringUtil.isBlank(content)) {
+                        throw e;
+                    }
+                    logger.warn(
+                            "The extracted text is truncated because of a suspected zip bomb: resourceName={}, maxZipBombTextLength={}, maxCompressionRatio={}, maxUncompressionSize={}, cause={}",
+                            resourceName, maxZipBombTextLength, maxCompressionRatio, maxUncompressionSize,
+                            ExceptionUtils.getRootCause(e).getMessage());
+                    return content;
+                }
                 // a failure after the text reached the limit keeps the text up to there, but a zip bomb is still one
                 if (!limitWriter.isLimitReached() || isZipBomb(e)) {
                     throw e;
                 }
+            } finally {
+                // the file of a large text is made while it is written, so it has to be deleted after a failure too
+                tempFile = dfos.getFile();
             }
             if (limitWriter.isLimitReached()) {
                 logger.warn("The extracted text is cut at the limit: resourceName={}, maxTextBytes={}", resourceName, maxTextBytes);
@@ -1297,16 +1343,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
             }
 
             try (Reader reader = new InputStreamReader(getContentStream(dfos), StandardCharsets.UTF_8)) {
-                if (normalizeText) {
-                    return TextUtil.normalizeText(reader)
-                            .initialCapacity(initialBufferSize)
-                            .maxAlphanumTermSize(maxAlphanumTermSize)
-                            .maxSymbolTermSize(maxSymbolTermSize)
-                            .duplicateTermRemoved(replaceDuplication)
-                            .spaceChars(spaceChars)
-                            .execute();
-                }
-                return ReaderUtil.readText(reader);
+                return readContent(reader, normalizeText);
             }
         } catch (final TikaException e) {
             throw e;
@@ -1315,6 +1352,32 @@ public class TikaExtractor extends PasswordBasedExtractor {
         } finally {
             FileUtil.deleteInBackground(tempFile);
         }
+    }
+
+    private String readZipBombText(final DeferredFileOutputStream dfos, final boolean normalizeText) throws IOException {
+        final StringWriter text = new StringWriter();
+        try (Reader reader = new InputStreamReader(getContentStream(dfos), StandardCharsets.UTF_8)) {
+            IOUtils.copyLarge(reader, text, 0, maxZipBombTextLength);
+        }
+        final StringBuffer buf = text.getBuffer();
+        // a surrogate pair is not cut in the middle
+        if (buf.length() > 0 && Character.isHighSurrogate(buf.charAt(buf.length() - 1))) {
+            buf.setLength(buf.length() - 1);
+        }
+        return readContent(new StringReader(buf.toString()), normalizeText);
+    }
+
+    private String readContent(final Reader reader, final boolean normalizeText) throws IOException {
+        if (normalizeText) {
+            return TextUtil.normalizeText(reader)
+                    .initialCapacity(initialBufferSize)
+                    .maxAlphanumTermSize(maxAlphanumTermSize)
+                    .maxSymbolTermSize(maxSymbolTermSize)
+                    .duplicateTermRemoved(replaceDuplication)
+                    .spaceChars(spaceChars)
+                    .execute();
+        }
+        return ReaderUtil.readText(reader);
     }
 
     /**
@@ -1419,6 +1482,15 @@ public class TikaExtractor extends PasswordBasedExtractor {
      */
     public void setMaxTextBytes(final long maxTextBytes) {
         this.maxTextBytes = maxTextBytes;
+    }
+
+    /**
+     * Sets the maximum number of characters that is kept of the text of a document that is taken for a zip bomb.
+     * @param maxZipBombTextLength The maximum number of characters. 0 or less, the default, keeps none, and the extraction
+     * fails.
+     */
+    public void setMaxZipBombTextLength(final int maxZipBombTextLength) {
+        this.maxZipBombTextLength = maxZipBombTextLength;
     }
 
     /**

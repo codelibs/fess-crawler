@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
@@ -28,6 +29,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.apache.commons.net.ftp.FTPClient;
+import org.apache.commons.net.ftp.FTPFile;
 import org.apache.ftpserver.FtpServer;
 import org.apache.ftpserver.FtpServerFactory;
 import org.apache.ftpserver.ftplet.DefaultFtpReply;
@@ -57,6 +60,7 @@ import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * @author shinsuke
@@ -884,5 +888,59 @@ public class FtpClientTest extends PlainTestCase {
             assertFalse(e.getMessage().contains("crawluser"));
             assertTrue(e.getMessage().endsWith("for URI: http://123.123.123.123/"));
         }
+    }
+
+    /**
+     * A link target is resolved against the directory that holds the link, and ".." does not go above the root. The
+     * embedded server lists no symbolic links, so the listing entry is made here.
+     */
+    @Test
+    public void test_updateResponseData_symbolicLinkTarget() {
+        // the path of the link, its target and the path that the target leads to
+        final String[][] links = { //
+                { "/a/b/l", "../x", "/a/x" }, //
+                { "/a/b/l", "../../x", "/x" }, //
+                { "/a/b/l", "x", "/a/b/x" }, //
+                { "/a/b/l", "./x", "/a/b/x" }, //
+                { "/a/b/l", "/c/x", "/c/x" }, //
+                { "/a/b/l", "../c/./d/../x", "/a/c/x" }, //
+                { "/l", "../x", "/x" }, //
+                { "/a/l", "../../x", "/x" }, //
+                { "/a/l", "/../x", "/x" }, //
+                { "/a/l", "..", "/" } };
+        final String root = "ftp://localhost:" + FTP_PORT;
+        final List<String> expected = new ArrayList<>();
+        final List<String> actual = new ArrayList<>();
+        for (final String[] link : links) {
+            final String url = root + link[0];
+            final FTPFile file = new FTPFile();
+            file.setType(FTPFile.SYMBOLIC_LINK_TYPE);
+            file.setName(url.substring(url.lastIndexOf('/') + 1));
+            file.setLink(link[1]);
+            final ResponseData responseData = new ResponseData();
+            ftpClient.updateResponseData(url, true, responseData, new FTPClient(), new FtpInfo(url, Constants.UTF_8), file);
+            expected.add(link[0] + " -> " + link[1] + " = " + root + link[2]);
+            actual.add(link[0] + " -> " + link[1] + " = " + responseData.getRedirectLocation());
+        }
+        assertEquals(String.join("\n", expected), String.join("\n", actual));
+    }
+
+    /** "." and ".." are resolved within the path. */
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    public void test_ftpInfo_dotSegments() {
+        assertEquals("ftp://example.com/x", new FtpInfo("ftp://example.com/../x", Constants.UTF_8).toUrl());
+        assertEquals("ftp://example.com/x", new FtpInfo("ftp://example.com/../../x", Constants.UTF_8).toUrl());
+        assertEquals("ftp://example.com/a/ftp:/b", new FtpInfo("ftp://example.com/a/ftp:/b", Constants.UTF_8).toUrl());
+
+        final FtpInfo directory = new FtpInfo("ftp://example.com/a/b", Constants.UTF_8);
+        assertEquals("ftp://example.com/a/b", directory.toChildUrl("."));
+        assertEquals("ftp://example.com/a", directory.toChildUrl(".."));
+        assertEquals("ftp://example.com/x", directory.toChildUrl("../../../x"));
+
+        final FtpInfo root = new FtpInfo("ftp://example.com/", Constants.UTF_8);
+        assertEquals("ftp://example.com/", root.toChildUrl("."));
+        assertEquals("ftp://example.com/", root.toChildUrl(".."));
+        assertEquals("ftp://example.com/x", root.toChildUrl("../x"));
     }
 }

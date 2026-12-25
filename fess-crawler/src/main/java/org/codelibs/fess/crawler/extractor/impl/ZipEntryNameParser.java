@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipFile;
@@ -67,15 +69,28 @@ class ZipEntryNameParser extends ParserDecorator {
     /** The names beyond this size add nothing to the judgment. */
     private static final int MAX_SAMPLE_SIZE = 4096;
 
+    private static final Charset WINDOWS_31J = Charset.forName("windows-31j");
+
     /** The legacy charsets of East Asia, which are tried against the name of the archive and the detected charset. */
     private static final List<Charset> CJK_CHARSETS =
-            List.of(Charset.forName("windows-31j"), Charset.forName("GBK"), Charset.forName("x-windows-949"), Charset.forName("Big5"));
+            List.of(WINDOWS_31J, Charset.forName("GBK"), Charset.forName("x-windows-949"), Charset.forName("Big5"));
 
     /**
      * The answers of the detector that are taken as they are: Shift_JIS, GBK and CP949. A Big5 answer is compared
      * again on purpose, because a few bytes of GBK are often taken for Big5.
      */
     private static final Set<String> TRUSTED_CHARSET_NAMES = Set.of("windows-31j", "GB18030", "x-windows-949");
+
+    /** A capital letter after a small one, or a Latin letter beside a Cyrillic one. */
+    private static final Pattern UNNATURAL_WORD = Pattern.compile("\\p{Ll}\\p{Lu}|\\p{IsLatin}\\p{IsCyrillic}|\\p{IsCyrillic}\\p{IsLatin}");
+
+    /**
+     * A word of two or more parts, each a capital letter with two or more small ones. The quantifiers are possessive
+     * because backtracking overflows the stack on a long name.
+     */
+    private static final Pattern CAMEL_CASE_WORD = Pattern.compile("(?<!\\p{L})(?:\\p{Lu}\\p{Ll}{2,}+){2,}+(?!\\p{L})");
+
+    private static final Pattern LATIN_BESIDE_NON_ASCII = Pattern.compile("[A-Za-z]\\P{ASCII}|\\P{ASCII}[A-Za-z]");
 
     ZipEntryNameParser() {
         super(new ZipParser());
@@ -166,8 +181,44 @@ class ZipEntryNameParser extends ParserDecorator {
         final byte[] sample = sample(parts);
         try (TikaInputStream tis = TikaInputStream.get(sample)) {
             final List<EncodingResult> results = detector.detect(tis, new Metadata(), context);
-            return checkEastAsian(results.isEmpty() ? null : results.get(0).getDecodeAs(), sample);
+            final Charset detected = results.isEmpty() ? null : results.get(0).getDecodeAs();
+            final Charset best = checkEastAsian(detected, sample);
+            return best == detected && isMisreadKanji(detected, sample, parts) ? WINDOWS_31J : best;
         }
+    }
+
+    /**
+     * Returns whether the detected charset reads Shift_JIS kanji as letters. The detector answers Mac Roman, Mac
+     * Cyrillic or CP866 for some names of a few kanji, and the text quality model prefers those letters. A Cyrillic
+     * answer is kept when its words are written as usual, CamelCase included, because a word such as Мост is two
+     * kanji as well.
+     */
+    private static boolean isMisreadKanji(final Charset detected, final byte[] sample, final Set<String> parts) {
+        if (detected == null) {
+            return false;
+        }
+        final boolean doubtful = switch (detected.name()) {
+        case "x-MacRoman" -> true;
+        case "x-MacCyrillic", "IBM866" -> UNNATURAL_WORD.matcher(CAMEL_CASE_WORD.matcher(new String(sample, detected)).replaceAll(""))
+                .find();
+        default -> false;
+        };
+        return doubtful && parts.stream().allMatch(part -> isKanjiName(toBytes(part)));
+    }
+
+    /**
+     * Returns whether the name has two or more kanji of JIS X 0208, no other non-ASCII character and no Latin letter
+     * beside them. An accented Latin word read as Shift_JIS often keeps such a letter, as Brûlée does.
+     */
+    private static boolean isKanjiName(final byte[] name) {
+        final String text = decode(name, WINDOWS_31J);
+        if (text == null || LATIN_BESIDE_NON_ASCII.matcher(text).find()) {
+            return false;
+        }
+        final CharsetEncoder jisX0208 = Charset.forName("x-JIS0208").newEncoder();
+        final String others = text.replaceAll("\\p{ASCII}", "");
+        return others.length() >= 2 && others.chars()
+                .allMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN && jisX0208.canEncode((char) c));
     }
 
     /**

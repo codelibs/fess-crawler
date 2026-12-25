@@ -21,6 +21,9 @@ on:
     - ".github/workflows/smb-windows.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows-smb:
 

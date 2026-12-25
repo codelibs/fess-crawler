@@ -26,7 +26,9 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
@@ -475,7 +477,6 @@ public class FtpClient extends AbstractCrawlerClient {
 
         if (file.isSymbolicLink()) {
             final String link = file.getLink();
-            String redirect = null;
             if (link == null) {
                 responseData.setHttpStatusCode(Constants.BAD_REQUEST_STATUS_CODE);
                 responseData.setCharSet(charset);
@@ -483,13 +484,8 @@ public class FtpClient extends AbstractCrawlerClient {
                 ftpClientQueue.offer(client);
                 return;
             }
-            if (link.startsWith("/")) {
-                redirect = ftpInfo.toUrl(file.getLink());
-            } else if (link.startsWith("../")) {
-                redirect = ftpInfo.toChildUrl(file.getLink());
-            } else {
-                redirect = ftpInfo.toChildUrl("../" + file.getLink());
-            }
+            // a relative target starts at the directory of the link
+            final String redirect = ftpInfo.toUrl(link.startsWith("/") ? link : ftpInfo.getParent() + "/" + link);
             if (!uri.equals(redirect)) {
                 responseData.setHttpStatusCode(Constants.OK_STATUS);
                 responseData.setCharSet(charset);
@@ -867,8 +863,8 @@ public class FtpClient extends AbstractCrawlerClient {
         }
 
         /**
-         * Normalizes the URL string by cleaning up multiple slashes and resolving relative paths.
-         * This method ensures the URL is in a consistent format for FTP operations.
+         * Normalizes the URL string by cleaning up multiple slashes and resolving "." and ".." in its path. ".." stops
+         * at the root.
          *
          * @param s The URL string to normalize
          * @return The normalized URL string
@@ -877,11 +873,21 @@ public class FtpClient extends AbstractCrawlerClient {
             if (s == null) {
                 return null;
             }
-            String url = s.replaceAll("/+", "/").replace("ftp:/", "ftp://");
-            while (url.indexOf("/../") != -1) {
-                url = url.replaceFirst("/[^/]+/\\.\\./", "/");
+            final String url = s.replaceAll("/+", "/").replaceFirst("^ftp:/", "ftp://");
+            final int pathStart = url.startsWith("ftp://") ? url.indexOf('/', "ftp://".length()) : -1;
+            if (pathStart < 0) {
+                return url;
             }
-            return url;
+            final Deque<String> names = new ArrayDeque<>();
+            for (final String name : url.substring(pathStart).split("/")) {
+                if ("..".equals(name)) {
+                    names.pollLast();
+                } else if (!name.isEmpty() && !".".equals(name)) {
+                    names.addLast(name);
+                }
+            }
+            final String path = "/" + String.join("/", names);
+            return url.substring(0, pathStart) + (url.endsWith("/") && !names.isEmpty() ? path + "/" : path);
         }
 
         /**
@@ -934,10 +940,8 @@ public class FtpClient extends AbstractCrawlerClient {
             }
             buf.append(path);
             final String url = normalize(buf.toString());
-            if ("/".equals(path)) {
-                return url;
-            }
-            return url.replaceAll("/+$", "");
+            // the root keeps its slash
+            return url.indexOf('/', "ftp://".length()) == url.length() - 1 ? url : url.replaceAll("/+$", "");
         }
 
         /**

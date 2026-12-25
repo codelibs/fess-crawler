@@ -47,6 +47,7 @@ import org.codelibs.fess.crawler.entity.OpenSearchAccessResultData;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 import org.codelibs.fess.crawler.exception.OpenSearchAccessException;
 import org.codelibs.fess.crawler.util.OpenSearchResultList;
+import org.codelibs.fess.crawler.util.UserInfoUtil;
 import org.joda.time.DateTimeZone;
 import org.joda.time.format.DateTimeFormatter;
 import org.joda.time.format.ISODateTimeFormat;
@@ -380,7 +381,7 @@ public abstract class AbstractCrawlerService {
                 if (response.hasFailures()) {
                     final String failureMessage = buildFailureMessage(response, ignoreAlreadyExists);
                     if (failureMessage.length() > 0) {
-                        failureBuf.append(response.buildFailureMessage()).append('\n');
+                        failureBuf.append(failureMessage).append('\n');
                     }
                 }
                 bufferedList.clear();
@@ -391,7 +392,7 @@ public abstract class AbstractCrawlerService {
             if (response.hasFailures()) {
                 final String failureMessage = buildFailureMessage(response, ignoreAlreadyExists);
                 if (failureMessage.length() > 0) {
-                    failureBuf.append(response.buildFailureMessage()).append('\n');
+                    failureBuf.append(failureMessage).append('\n');
                 }
             }
         }
@@ -404,7 +405,8 @@ public abstract class AbstractCrawlerService {
      * Builds a failure message from a bulk response containing failed operations.
      *
      * @param bulkResponse The bulk response containing potential failures.
-     * @param ignoreAlreadyExists Whether to ignore already existing document failures.
+     * @param ignoreAlreadyExists Whether to ignore failures of documents which already exist. If true, a document
+     *            rejected as a bad request is logged and left out as well. Any other failure is always reported.
      * @return The formatted failure message, or empty string if no failures to report.
      */
     protected String buildFailureMessage(final BulkResponse bulkResponse, final boolean ignoreAlreadyExists) {
@@ -414,7 +416,16 @@ public abstract class AbstractCrawlerService {
             final BulkItemResponse response = responses[i];
             if (response.isFailed()) {
                 if (ignoreAlreadyExists) {
-                    continue;
+                    final RestStatus status = response.status();
+                    if (status == RestStatus.CONFLICT) {
+                        continue;
+                    }
+                    if (status == RestStatus.BAD_REQUEST) {
+                        // the document itself is at fault, such as a URL which is too long to be indexed
+                        logger.warn("Skipped a document rejected by {}: id={}, message={}", response.getIndex(), response.getId(),
+                                UserInfoUtil.removeUserInfoFromText(response.getFailureMessage()));
+                        continue;
+                    }
                 }
                 sb.append("\n[")
                         .append(i)

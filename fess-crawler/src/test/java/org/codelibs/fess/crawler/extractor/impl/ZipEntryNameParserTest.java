@@ -86,6 +86,30 @@ public class ZipEntryNameParserTest extends PlainTestCase {
         }
     }
 
+    /** The detector takes a single name of these kanji for Mac Roman, Mac Cyrillic or CP866. */
+    @Test
+    public void test_singleKanjiNameTakenForLetters() throws Exception {
+        for (final String name : new String[] { "仕様.txt", "基準.txt", "相談.txt", "稟議.txt", "規則.txt" }) {
+            assertNames(zip(CP932, name), "a.zip", name);
+        }
+    }
+
+    /** Names of other charsets whose bytes can be read as Shift_JIS kanji too. */
+    @Test
+    public void test_namesThatLookLikeShiftJisKanji() throws Exception {
+        // words as they are usually written
+        assertNames(zip(Charset.forName("IBM866"), "тест.txt"), "a.zip", "тест.txt");
+        assertNames(zip(Charset.forName("IBM866"), "фото.txt"), "a.zip", "фото.txt");
+        // one of the kanji is not in JIS X 0208
+        assertNames(zip(Charset.forName("x-MacCyrillic"), "СанПиН.txt"), "a.zip", "СанПиН.txt");
+        // a Latin letter is beside the kanji
+        assertNames(zip(Charset.forName("x-MacRoman"), "Brûlée.txt"), "a.zip", "Brûlée.txt");
+        // a single kanji
+        assertNames(zip(Charset.forName("x-MacRoman"), "ún.txt"), "a.zip", "ún.txt");
+        // the GBK reading is preferred to the detected charset
+        assertNames(zip(Charset.forName("GBK"), "橋揷.txt"), "a.zip", "橋揷.txt");
+    }
+
     @Test
     public void test_latinNames() throws Exception {
         final Charset cp850 = Charset.forName("IBM850");

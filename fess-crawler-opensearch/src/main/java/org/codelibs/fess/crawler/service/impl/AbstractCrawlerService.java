@@ -410,6 +410,19 @@ public abstract class AbstractCrawlerService {
     }
 
     /**
+     * Returns the failure message of an item without its ID, which holds the URL in Base64, and without user
+     * information in URLs.
+     *
+     * @param response The failed item.
+     * @return The message to be reported.
+     */
+    private static String maskFailureMessage(final BulkItemResponse response) {
+        final String message = response.getFailureMessage();
+        final String id = response.getId();
+        return UserInfoUtil.removeUserInfoFromText(id == null || id.isEmpty() ? message : message.replace(id, "..."));
+    }
+
+    /**
      * Logs the documents of a bulk request which were rejected as a bad request, such as a URL which is too long
      * to be indexed. The ID and the failure message of an item hold the URL, so only the URL without its user
      * information is logged.
@@ -460,7 +473,7 @@ public abstract class AbstractCrawlerService {
                         .append("]: index [")
                         .append(response.getIndex())
                         .append("], message [")
-                        .append(UserInfoUtil.removeUserInfoFromText(response.getFailureMessage()))
+                        .append(maskFailureMessage(response))
                         .append("]");
             }
         }

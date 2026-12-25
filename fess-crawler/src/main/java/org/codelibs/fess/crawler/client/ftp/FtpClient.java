@@ -589,7 +589,11 @@ public class FtpClient extends AbstractCrawlerClient {
             final Set<RequestData> requestDataSet = new HashSet<>();
             if (includeContent) {
                 try {
-                    final FTPFile[] ftpFiles = client.listFiles(ftpInfo.getName(), FTPFileFilters.NON_NULL);
+                    // servers read a LIST argument as options (-d) or as a pattern (d*), so the directory is entered instead
+                    final String parent = ftpInfo.getParent();
+                    client.changeWorkingDirectory((parent.endsWith("/") ? parent : parent + "/") + ftpInfo.getName());
+                    validateRequest(client);
+                    final FTPFile[] ftpFiles = client.listFiles(null, FTPFileFilters.NON_NULL);
                     validateRequest(client);
                     for (final FTPFile f : ftpFiles) {
                         final String childUri = ftpInfo.toChildUrl(f.getName());

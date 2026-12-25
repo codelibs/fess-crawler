@@ -16,6 +16,7 @@
 package org.codelibs.fess.crawler.client.ftp;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,8 +30,14 @@ import java.util.stream.Stream;
 
 import org.apache.ftpserver.FtpServer;
 import org.apache.ftpserver.FtpServerFactory;
+import org.apache.ftpserver.ftplet.DefaultFtpReply;
+import org.apache.ftpserver.ftplet.DefaultFtplet;
 import org.apache.ftpserver.ftplet.FtpException;
+import org.apache.ftpserver.ftplet.FtpRequest;
+import org.apache.ftpserver.ftplet.FtpSession;
 import org.apache.ftpserver.ftplet.FtpStatistics;
+import org.apache.ftpserver.ftplet.Ftplet;
+import org.apache.ftpserver.ftplet.FtpletResult;
 import org.apache.ftpserver.ftplet.UserManager;
 import org.apache.ftpserver.impl.DefaultFtpServer;
 import org.apache.ftpserver.listener.ListenerFactory;
@@ -73,7 +80,13 @@ public class FtpClientTest extends PlainTestCase {
     }
 
     private FtpServer startFtpServer(final int port, final String username, final String password, final File homeDir) throws FtpException {
+        return startFtpServer(port, username, password, homeDir, Map.of());
+    }
+
+    private FtpServer startFtpServer(final int port, final String username, final String password, final File homeDir,
+            final Map<String, Ftplet> ftplets) throws FtpException {
         FtpServerFactory factory = new FtpServerFactory();
+        factory.setFtplets(new HashMap<>(ftplets));
         ListenerFactory lisnerFactory = new ListenerFactory();
         lisnerFactory.setPort(port);
         factory.addListener("default", lisnerFactory.createListener());
@@ -256,6 +269,81 @@ public class FtpClientTest extends PlainTestCase {
             }
             try (Stream<Path> paths = Files.walk(home)) {
                 paths.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
+            }
+        }
+    }
+
+    /**
+     * A directory name that the server would take for an option or a pattern of LIST lists that directory, and the
+     * connection that the listing leaves in the directory serves the next request.
+     */
+    @Test
+    public void test_doGet_optionAndPatternDirectoryNames() throws Exception {
+        final String[] dirs = { "-d", "-l.d", "-R", "[ab]", "a", "b", "d*", "d?", "d1", "d1/-d", "sp ace", "\u65e5\u672c\u8a9e" };
+        final Path home = Files.createTempDirectory("ftp-dirs-");
+        for (final String dir : dirs) {
+            Files.createDirectories(home.resolve(dir));
+            Files.writeString(home.resolve(dir).resolve("in.txt"), dir, StandardCharsets.UTF_8);
+        }
+        FtpServer server = null;
+        try {
+            server = startFtpServer(FTP_PORT, "testuser", "testpass", home.toFile());
+            ftpClient.setInitParameterMap(authenticationParams("testuser", "testpass"));
+
+            final String root = "ftp://localhost:" + FTP_PORT + "/";
+            for (final String dir : dirs) {
+                final List<String> expected =
+                        "d1".equals(dir) ? List.of(root + "d1/-d", root + "d1/in.txt") : List.of(root + dir + "/in.txt");
+                try {
+                    ftpClient.doGet(root + dir);
+                    fail();
+                } catch (final ChildUrlsException e) {
+                    assertEquals(expected, e.getChildUrlList().stream().map(RequestData::getUrl).sorted().toList());
+                }
+                try (ResponseData responseData = ftpClient.doGet(root + dir + "/in.txt")) {
+                    assertEquals(200, responseData.getHttpStatusCode());
+                    assertEquals(dir, new String(InputStreamUtil.getBytes(responseData.getResponseBody()), StandardCharsets.UTF_8));
+                }
+            }
+            assertEquals(1, ((DefaultFtpServer) server).getServerContext().getFtpStatistics().getTotalLoginNumber());
+        } finally {
+            if (server != null) {
+                server.stop();
+            }
+            try (Stream<Path> paths = Files.walk(home)) {
+                paths.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
+            }
+        }
+    }
+
+    /** A directory that the server does not let the client enter is a failure, not a directory with no files. */
+    @Test
+    public void test_doGet_directoryNotEntered() throws Exception {
+        final Ftplet refuseDir1 = new DefaultFtplet() {
+            @Override
+            public FtpletResult beforeCommand(final FtpSession session, final FtpRequest request) throws FtpException, IOException {
+                if ("CWD".equals(request.getCommand()) && "/dir1".equals(request.getArgument())) {
+                    session.write(new DefaultFtpReply(550, "Failed to change directory."));
+                    return FtpletResult.SKIP;
+                }
+                return FtpletResult.DEFAULT;
+            }
+        };
+        FtpServer server = null;
+        try {
+            server = startFtpServer(FTP_PORT, "testuser", "testpass", ResourceUtil.getResourceAsFile("test"),
+                    Map.of("refuseDir1", refuseDir1));
+            ftpClient.setInitParameterMap(authenticationParams("testuser", "testpass"));
+            try {
+                ftpClient.doGet("ftp://localhost:" + FTP_PORT + "/dir1");
+                fail();
+            } catch (final CrawlingAccessException e) {
+                assertEquals("Failed FTP request: 550 Failed to change directory.", e.getMessage());
+            }
+            assertEquals(0, waitForConnectionsToClose(server));
+        } finally {
+            if (server != null) {
+                server.stop();
             }
         }
     }

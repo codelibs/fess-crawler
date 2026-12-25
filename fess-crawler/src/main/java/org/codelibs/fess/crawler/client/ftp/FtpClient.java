@@ -23,6 +23,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
@@ -31,11 +32,16 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.net.ftp.FTP;
@@ -68,6 +74,8 @@ import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 import org.codelibs.fess.crawler.helper.ContentLengthHelper;
 import org.codelibs.fess.crawler.helper.MimeTypeHelper;
 import org.codelibs.fess.crawler.util.UserInfoUtil;
+
+import com.google.common.net.InetAddresses;
 
 import jakarta.annotation.Resource;
 
@@ -103,7 +111,9 @@ import jakarta.annotation.Resource;
  *   <li>reportActiveExternalHost: The external IP address to report in active mode.</li>
  *   <li>useEPSVwithIPv4: Whether to use EPSV with IPv4.</li>
  *   <li>isImplicit: Whether to use implicit SSL/TLS encryption.</li>
- *   <li>trustManager: The trust manager to use for SSL/TLS connections ("all", "valid", or "none").</li>
+ *   <li>trustManager: "all" accepts any certificate without checking the host name, for a server with a self-signed
+ *       certificate. Otherwise (unset, "valid" or "none"), the certificate chain is verified with the trust store of the
+ *       JVM, and the certificate must match the host name.</li>
  *   <li>enterLocalPassiveMode: Whether to enter local passive mode.</li>
  *   <li>ftpAuthentications: An array of {@link FtpAuthentication} objects for different FTP URLs.</li>
  * </ul>
@@ -716,14 +726,11 @@ public class FtpClient extends AbstractCrawlerClient {
 
         try {
             if (isImplicit != null) {
-                final FTPSClient ftpsClient = new FTPSClient(isImplicit);
-                if ("all".equals(trustManager)) {
-                    ftpsClient.setTrustManager(TrustManagerUtils.getAcceptAllTrustManager());
-                } else if ("valid".equals(trustManager)) {
-                    ftpsClient.setTrustManager(TrustManagerUtils.getValidateServerCertificateTrustManager());
-                } else if ("none".equals(trustManager)) {
-                    ftpsClient.setTrustManager(null);
-                }
+                final boolean acceptAll = "all".equals(trustManager);
+                final FTPSClient ftpsClient = new VerifyingFtpsClient(isImplicit);
+                // null selects the default trust manager of the JVM
+                ftpsClient.setTrustManager(acceptAll ? TrustManagerUtils.getAcceptAllTrustManager() : null);
+                ftpsClient.setEndpointCheckingEnabled(!acceptAll);
                 ftpClient = ftpsClient;
             } else {
                 ftpClient = new FTPClient();
@@ -761,6 +768,12 @@ public class FtpClient extends AbstractCrawlerClient {
                 throw new CrawlerLoginFailureException("Login Failure: " + auth.getUsername() + " for " + info.toUrl());
             }
 
+            if (ftpClient instanceof final FTPSClient ftpsClient) {
+                // the data connection is in plaintext unless it is protected explicitly
+                ftpsClient.execPBSZ(0);
+                ftpsClient.execPROT("P");
+            }
+
             if (enterLocalPassiveMode) {
                 ftpClient.enterLocalPassiveMode();
             }
@@ -778,6 +791,35 @@ public class FtpClient extends AbstractCrawlerClient {
                 }
             }
             throw e;
+        }
+    }
+
+    /**
+     * An {@link FTPSClient} that checks the host name of the certificate on the data connection as well, which
+     * {@link FTPSClient} does for the control connection only.
+     */
+    protected static class VerifyingFtpsClient extends FTPSClient {
+
+        /**
+         * Constructs a new VerifyingFtpsClient.
+         *
+         * @param isImplicit Whether to use implicit SSL/TLS encryption
+         */
+        protected VerifyingFtpsClient(final boolean isImplicit) {
+            super(isImplicit);
+        }
+
+        @Override
+        protected void _prepareDataSocket_(final Socket socket) throws IOException {
+            if (isEndpointCheckingEnabled() && socket instanceof final SSLSocket sslSocket) {
+                final SSLParameters parameters = sslSocket.getSSLParameters();
+                parameters.setEndpointIdentificationAlgorithm("HTTPS");
+                // the data socket is connected to an IP address, so the host name of the server is given here
+                if (!InetAddresses.isUriInetAddress(_hostname_)) {
+                    parameters.setServerNames(List.of(new SNIHostName(StringUtils.removeEnd(_hostname_, "."))));
+                }
+                sslSocket.setSSLParameters(parameters);
+            }
         }
     }
 

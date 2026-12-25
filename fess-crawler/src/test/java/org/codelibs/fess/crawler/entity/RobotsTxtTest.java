@@ -15,7 +15,14 @@
  */
 package org.codelibs.fess.crawler.entity;
 
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Random;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
 import org.codelibs.fess.crawler.entity.RobotsTxt.Directive;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.dbflute.utflute.core.PlainTestCase;
 
@@ -620,9 +627,68 @@ public class RobotsTxtTest extends PlainTestCase {
         assertTrue(pattern.matches("/fish/a.html", true));
         assertFalse(pattern.matches("/fish/a.html/b", true));
 
+        final RobotsTxt.PathPattern encodedWildcard = new RobotsTxt.PathPattern("/%41*c$");
+        assertTrue(encodedWildcard.matches("/Abbc"));
+        assertFalse(encodedWildcard.matches("/abbc"));
+        assertTrue(encodedWildcard.matches("/abbc", true));
+        assertFalse(encodedWildcard.matches("/Abbcd", true));
+
         final RobotsTxt.PathPattern encoded = new RobotsTxt.PathPattern("/%41bc");
         assertTrue(encoded.matches("/Abc", false));
         assertTrue(encoded.matches("/abc", true));
         assertFalse(encoded.matches("/abc", false));
+    }
+
+    @Test
+    public void test_manyWildcardsDoNotBlowUp() {
+        // A crawled site controls both the rule and the URL, so matching must not backtrack exponentially
+        final String stars = "*a".repeat(30) + "*b";
+        final String path = "/" + "a".repeat(5000);
+        final Directive directive = new Directive("*");
+        directive.addDisallow("/" + stars);
+        directive.addDisallow("/" + stars + "$");
+        final RobotsTxt robotsTxt = new RobotsTxt();
+        robotsTxt.addDirective(directive);
+        robotsTxt.addDirective(new Directive(stars));
+
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            assertTrue(robotsTxt.allows(path, "a".repeat(5000)));
+            assertFalse(robotsTxt.allows(path + "b", "a".repeat(5000)));
+        });
+    }
+
+    @Test
+    public void test_wildcardMatchingAgreesWithRegex() {
+        // The regular expression that '*' and a trailing '$' stand for, on short random inputs
+        final Random random = new Random(0L);
+        for (int i = 0; i < 50_000; i++) {
+            final String rule = randomString(random, "aAb./*$", 7);
+            final String target = randomString(random, "aAbB./$", 9);
+            final boolean anchored = rule.endsWith("$");
+            final String body = anchored ? rule.substring(0, rule.length() - 1) : rule;
+            final String regex =
+                    Arrays.stream(body.split("\\*", -1)).map(Pattern::quote).collect(Collectors.joining(".*")) + (anchored ? "$" : "");
+            final String message = "rule=" + rule + ", target=" + target;
+
+            final RobotsTxt.PathPattern pathPattern = new RobotsTxt.PathPattern(rule);
+            Assertions.assertEquals(Pattern.compile("^" + regex).matcher(target).find(), pathPattern.matches(target), message);
+            Assertions.assertEquals(Pattern.compile("^" + regex, Pattern.CASE_INSENSITIVE).matcher(target).find(),
+                    pathPattern.matches(target, true), message);
+
+            // a user agent matches anywhere, and '$' is an ordinary character in it
+            final String uaRegex = Arrays.stream(rule.split("\\*", -1)).map(Pattern::quote).collect(Collectors.joining(".*"));
+            final RobotsTxt robotsTxt = new RobotsTxt();
+            robotsTxt.addDirective(new Directive(rule));
+            Assertions.assertEquals(Pattern.compile(uaRegex, Pattern.CASE_INSENSITIVE).matcher(target).find(),
+                    robotsTxt.getMatchedDirective(target) != null, message);
+        }
+    }
+
+    private static String randomString(final Random random, final String alphabet, final int maxLength) {
+        final StringBuilder buf = new StringBuilder();
+        for (int i = random.nextInt(maxLength + 1); i > 0; i--) {
+            buf.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        }
+        return buf.toString();
     }
 }

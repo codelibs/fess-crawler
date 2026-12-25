@@ -17,10 +17,7 @@ package org.codelibs.fess.crawler.entity;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.regex.Pattern;
 
 import org.codelibs.core.lang.StringUtil;
 
@@ -48,8 +45,8 @@ import org.codelibs.core.lang.StringUtil;
 public class RobotsTxt {
     private static final String ALL_BOTS = "*";
 
-    /** Map of user agent patterns to their corresponding directives. */
-    protected final Map<Pattern, Directive> directiveMap = new LinkedHashMap<>();
+    /** The directives, in the order added. */
+    protected final List<Directive> directives = new ArrayList<>();
 
     /** List of sitemap URLs found in the robots.txt file. */
     private final List<String> sitemapList = new ArrayList<>();
@@ -146,10 +143,10 @@ public class RobotsTxt {
 
         int maxUaLength = -1;
         Directive matchedDirective = null;
-        for (final Map.Entry<Pattern, Directive> entry : directiveMap.entrySet()) {
-            if (entry.getKey().matcher(target).find()) {
-                final Directive directive = entry.getValue();
-                final String ua = directive.getUserAgent();
+        for (final Directive directive : directives) {
+            final String ua = directive.getUserAgent();
+            // The pattern may appear anywhere in the user agent, hence the leading wildcard
+            if (new WildcardPattern("*" + ua, false, true).matches(target)) {
                 int uaLength = 0;
                 if (!ALL_BOTS.equals(ua)) {
                     uaLength = ua.length();
@@ -174,7 +171,7 @@ public class RobotsTxt {
         if (userAgent == null) {
             return null;
         }
-        for (final Directive directive : directiveMap.values()) {
+        for (final Directive directive : directives) {
             if (userAgent.equals(directive.getUserAgent())) {
                 return directive;
             }
@@ -183,27 +180,13 @@ public class RobotsTxt {
     }
 
     /**
-     * Adds a directive to the robots.txt rules.
-     * The user-agent pattern in the directive is converted to a regular expression pattern,
-     * where '*' is replaced with '.*' for pattern matching, and stored case-insensitively.
+     * Adds a directive to the robots.txt rules. In its user agent, '*' matches any sequence of characters and the
+     * case is ignored.
      *
      * @param directive The directive to add to the robots.txt rules
      */
     public void addDirective(final Directive directive) {
-        final String userAgent = directive.getUserAgent();
-        final StringBuilder regex = new StringBuilder();
-        for (int i = 0; i < userAgent.length(); i++) {
-            final char c = userAgent.charAt(i);
-            if (c == '*') {
-                regex.append(".*");
-            } else if ("\\[]{}()+?.^|$".indexOf(c) != -1) {
-                regex.append('\\');
-                regex.append(c);
-            } else {
-                regex.append(c);
-            }
-        }
-        directiveMap.put(Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE), directive);
+        directives.add(directive);
     }
 
     /**
@@ -227,6 +210,62 @@ public class RobotsTxt {
     }
 
     /**
+     * A pattern in which '*' matches any sequence of characters, matched from the start of a text.
+     *
+     * <p>Not a regular expression: both the pattern and the text come from the crawled site, and backtracking over
+     * several '.*' takes time that grows exponentially with their number. Here each part between the wildcards is
+     * taken at its first occurrence, which leaves the most text for the parts after it, so no other choice ever
+     * has to be tried.</p>
+     */
+    private static final class WildcardPattern {
+        private final String[] parts;
+
+        private final boolean endAnchored;
+
+        private final boolean ignoreCase;
+
+        private WildcardPattern(final String pattern, final boolean endAnchored, final boolean ignoreCase) {
+            this.parts = (ignoreCase ? toAsciiLowerCase(pattern) : pattern).split("\\*", -1);
+            this.endAnchored = endAnchored;
+            this.ignoreCase = ignoreCase;
+        }
+
+        private boolean matches(final String text) {
+            final String target = ignoreCase ? toAsciiLowerCase(text) : text;
+            if (!target.startsWith(parts[0])) {
+                return false;
+            }
+            final int last = parts.length - 1;
+            int pos = parts[0].length();
+            if (last == 0) {
+                return !endAnchored || pos == target.length();
+            }
+            for (int i = 1; i < last; i++) {
+                final int index = target.indexOf(parts[i], pos);
+                if (index < 0) {
+                    return false;
+                }
+                pos = index + parts[i].length();
+            }
+            if (endAnchored) {
+                return target.length() - parts[last].length() >= pos && target.endsWith(parts[last]);
+            }
+            return target.indexOf(parts[last], pos) >= 0;
+        }
+
+        // Only ASCII letters, as Pattern.CASE_INSENSITIVE does
+        private static String toAsciiLowerCase(final String value) {
+            final char[] chars = value.toCharArray();
+            for (int i = 0; i < chars.length; i++) {
+                if (chars[i] >= 'A' && chars[i] <= 'Z') {
+                    chars[i] += 'a' - 'A';
+                }
+            }
+            return new String(chars);
+        }
+    }
+
+    /**
      * Represents a path pattern used in robots.txt allow/disallow rules.
      * Supports wildcard (*) and end-of-path ($) matching according to RFC 9309.
      */
@@ -234,17 +273,17 @@ public class RobotsTxt {
         /** The original path pattern string. */
         private final String pattern;
 
-        /** The compiled regular expression pattern for matching. */
-        private final Pattern regexPattern;
+        /** The pattern for matching. */
+        private final WildcardPattern wildcardPattern;
 
-        /** The compiled pattern for matching with unreserved percent-encoding decoded (null if same as regexPattern). */
-        private final Pattern decodedRegexPattern;
+        /** The pattern for matching with unreserved percent-encoding decoded (null if same as wildcardPattern). */
+        private final WildcardPattern decodedWildcardPattern;
 
-        /** The same as {@link #regexPattern}, matching without regard to case. */
-        private final Pattern regexPatternIgnoreCase;
+        /** The same as {@link #wildcardPattern}, matching without regard to case. */
+        private final WildcardPattern wildcardPatternIgnoreCase;
 
-        /** The same as {@link #decodedRegexPattern}, matching without regard to case. */
-        private final Pattern decodedRegexPatternIgnoreCase;
+        /** The same as {@link #decodedWildcardPattern}, matching without regard to case. */
+        private final WildcardPattern decodedWildcardPatternIgnoreCase;
 
         /** The priority length used for sorting (patterns without wildcards are prioritized by length). */
         private final int priorityLength;
@@ -255,60 +294,32 @@ public class RobotsTxt {
          */
         public PathPattern(final String pattern) {
             this.pattern = pattern;
-            this.regexPattern = compilePattern(pattern, 0);
-            this.regexPatternIgnoreCase = compilePattern(pattern, Pattern.CASE_INSENSITIVE);
+            this.wildcardPattern = compilePattern(pattern, false);
+            this.wildcardPatternIgnoreCase = compilePattern(pattern, true);
             // Decode only unreserved percent-encoded characters per RFC 9309
             final String decodedPattern = decodeUnreservedPercent(pattern);
             final boolean decoded = !decodedPattern.equals(pattern);
-            this.decodedRegexPattern = decoded ? compilePattern(decodedPattern, 0) : null;
-            this.decodedRegexPatternIgnoreCase = decoded ? compilePattern(decodedPattern, Pattern.CASE_INSENSITIVE) : null;
+            this.decodedWildcardPattern = decoded ? compilePattern(decodedPattern, false) : null;
+            this.decodedWildcardPatternIgnoreCase = decoded ? compilePattern(decodedPattern, true) : null;
             this.priorityLength = calculatePriorityLength(pattern);
         }
 
         /**
-         * Compiles a robots.txt path pattern into a regular expression pattern.
+         * Compiles a robots.txt path pattern.
          * According to RFC 9309:
          * - '*' matches any sequence of characters (including the empty sequence)
-         * - '$' matches the end of the URL path
+         * - '$' at the end of the pattern matches the end of the URL path
          * - All other characters are matched literally
          *
+         * <p>A pattern without '$' matches a prefix, so "/fish" matches "/fish", "/fishing" and "/fish/".</p>
+         *
          * @param pattern the robots.txt path pattern
-         * @param flags the flags of {@link Pattern#compile(String, int)}
-         * @return the compiled Pattern object
+         * @param ignoreCase true to match without regard to case
+         * @return the compiled pattern
          */
-        private static Pattern compilePattern(final String pattern, final int flags) {
-            final StringBuilder regex = new StringBuilder();
-            regex.append("^"); // Match from the start
-
-            for (int i = 0; i < pattern.length(); i++) {
-                final char c = pattern.charAt(i);
-                if (c == '*') {
-                    // Wildcard: matches any sequence of characters
-                    regex.append(".*");
-                } else if (c == '$') {
-                    // End-of-path: matches the end of the URL
-                    if (i == pattern.length() - 1) {
-                        regex.append("$");
-                    } else {
-                        // $ in the middle is treated as a literal character
-                        regex.append("\\$");
-                    }
-                } else {
-                    // Escape special regex characters
-                    if ("\\[]{}()+?.^|".indexOf(c) != -1) {
-                        regex.append('\\');
-                    }
-                    regex.append(c);
-                }
-            }
-
-            // If pattern doesn't end with $, it implicitly matches anything after it
-            if (pattern.isEmpty() || pattern.charAt(pattern.length() - 1) != '$') {
-                // This makes "/fish" match "/fish", "/fishing", "/fish/", etc.
-                // No need to add anything - the pattern naturally continues
-            }
-
-            return Pattern.compile(regex.toString(), flags);
+        private static WildcardPattern compilePattern(final String pattern, final boolean ignoreCase) {
+            final boolean endAnchored = pattern.endsWith("$");
+            return new WildcardPattern(endAnchored ? pattern.substring(0, pattern.length() - 1) : pattern, endAnchored, ignoreCase);
         }
 
         /**
@@ -342,27 +353,27 @@ public class RobotsTxt {
          * @return true if the path matches, false otherwise
          */
         public boolean matches(final String path, final boolean ignoreCase) {
-            final Pattern regex = ignoreCase ? regexPatternIgnoreCase : regexPattern;
-            final Pattern decodedRegex = ignoreCase ? decodedRegexPatternIgnoreCase : decodedRegexPattern;
+            final WildcardPattern target = ignoreCase ? wildcardPatternIgnoreCase : wildcardPattern;
+            final WildcardPattern decodedTarget = ignoreCase ? decodedWildcardPatternIgnoreCase : decodedWildcardPattern;
             // Normalize percent-encoding case in path (e.g., %2f -> %2F)
             final String normalizedPath = normalizePercentEncoding(path);
-            if (regex.matcher(normalizedPath).find()) {
+            if (target.matches(normalizedPath)) {
                 return true;
             }
             // Try matching with unreserved-decoded path per RFC 9309
             final String decodedPath = decodeUnreservedPercent(normalizedPath);
             if (!decodedPath.equals(normalizedPath)) {
-                if (regex.matcher(decodedPath).find()) {
+                if (target.matches(decodedPath)) {
                     return true;
                 }
             }
             // Try matching with decoded pattern against both normalized and decoded path
-            if (decodedRegex != null) {
-                if (decodedRegex.matcher(normalizedPath).find()) {
+            if (decodedTarget != null) {
+                if (decodedTarget.matches(normalizedPath)) {
                     return true;
                 }
                 if (!decodedPath.equals(normalizedPath)) {
-                    return decodedRegex.matcher(decodedPath).find();
+                    return decodedTarget.matches(decodedPath);
                 }
             }
             return false;
@@ -857,7 +868,7 @@ public class RobotsTxt {
      */
     @Override
     public String toString() {
-        return "RobotsTxt [directiveMap=" + directiveMap + ", sitemapList=" + sitemapList + "]";
+        return "RobotsTxt [directives=" + directives + ", sitemapList=" + sitemapList + "]";
     }
 
 }

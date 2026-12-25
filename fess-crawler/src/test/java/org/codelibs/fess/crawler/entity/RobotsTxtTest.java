@@ -627,6 +627,12 @@ public class RobotsTxtTest extends PlainTestCase {
         assertTrue(pattern.matches("/fish/a.html", true));
         assertFalse(pattern.matches("/fish/a.html/b", true));
 
+        final RobotsTxt.PathPattern encodedWildcard = new RobotsTxt.PathPattern("/%41*c$");
+        assertTrue(encodedWildcard.matches("/Abbc"));
+        assertFalse(encodedWildcard.matches("/abbc"));
+        assertTrue(encodedWildcard.matches("/abbc", true));
+        assertFalse(encodedWildcard.matches("/Abbcd", true));
+
         final RobotsTxt.PathPattern encoded = new RobotsTxt.PathPattern("/%41bc");
         assertTrue(encoded.matches("/Abc", false));
         assertTrue(encoded.matches("/abc", true));

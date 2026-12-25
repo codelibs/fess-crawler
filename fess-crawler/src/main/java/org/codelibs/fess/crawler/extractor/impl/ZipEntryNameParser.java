@@ -84,8 +84,11 @@ class ZipEntryNameParser extends ParserDecorator {
     /** A capital letter after a small one, or a Latin letter beside a Cyrillic one. */
     private static final Pattern UNNATURAL_WORD = Pattern.compile("\\p{Ll}\\p{Lu}|\\p{IsLatin}\\p{IsCyrillic}|\\p{IsCyrillic}\\p{IsLatin}");
 
-    /** A word of two or more parts, each a capital letter with two or more small ones. */
-    private static final Pattern CAMEL_CASE_WORD = Pattern.compile("(?<!\\p{L})(?:\\p{Lu}\\p{Ll}{2,}){2,}(?!\\p{L})");
+    /**
+     * A word of two or more parts, each a capital letter with two or more small ones. The quantifiers are possessive
+     * because backtracking overflows the stack on a long name.
+     */
+    private static final Pattern CAMEL_CASE_WORD = Pattern.compile("(?<!\\p{L})(?:\\p{Lu}\\p{Ll}{2,}+){2,}+(?!\\p{L})");
 
     private static final Pattern LATIN_BESIDE_NON_ASCII = Pattern.compile("[A-Za-z]\\P{ASCII}|\\P{ASCII}[A-Za-z]");
 

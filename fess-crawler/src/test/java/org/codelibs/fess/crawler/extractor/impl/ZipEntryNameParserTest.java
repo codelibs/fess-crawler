@@ -112,6 +112,13 @@ public class ZipEntryNameParserTest extends PlainTestCase {
     }
 
     @Test
+    public void test_veryLongCamelCaseName() throws Exception {
+        // 56,000 bytes of CamelCase words, which a backtracking pattern cannot match without a stack overflow
+        final String name = "РечиПути".repeat(7000) + ".txt";
+        assertNames(zip(Charset.forName("IBM866"), name), "a.zip", name);
+    }
+
+    @Test
     public void test_latinNames() throws Exception {
         final Charset cp850 = Charset.forName("IBM850");
         final String[] names = { "Übersicht.txt", "Änderungen.txt", "Kündigung.txt" };

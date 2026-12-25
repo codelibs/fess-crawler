@@ -206,6 +206,8 @@ public class OpenSearchUrlQueueServiceTest extends LastaDiTestCase {
             fail();
         } catch (final OpenSearchAccessException e) {
             assertTrue(e.getMessage().contains("failure in bulk execution"));
+            // the ID of a queue entry holds its URL, which can have a password
+            assertFalse(e.getMessage().contains("offer_session."));
         } finally {
             setQueueWriteBlock(false);
         }

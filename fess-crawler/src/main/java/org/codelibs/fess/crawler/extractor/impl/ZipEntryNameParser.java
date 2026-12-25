@@ -84,6 +84,9 @@ class ZipEntryNameParser extends ParserDecorator {
     /** A capital letter after a small one, or a Latin letter beside a Cyrillic one. */
     private static final Pattern UNNATURAL_WORD = Pattern.compile("\\p{Ll}\\p{Lu}|\\p{IsLatin}\\p{IsCyrillic}|\\p{IsCyrillic}\\p{IsLatin}");
 
+    /** A word of two or more parts, each a capital letter with two or more small ones. */
+    private static final Pattern CAMEL_CASE_WORD = Pattern.compile("(?<!\\p{L})(?:\\p{Lu}\\p{Ll}{2,}){2,}(?!\\p{L})");
+
     private static final Pattern LATIN_BESIDE_NON_ASCII = Pattern.compile("[A-Za-z]\\P{ASCII}|\\P{ASCII}[A-Za-z]");
 
     ZipEntryNameParser() {
@@ -184,7 +187,8 @@ class ZipEntryNameParser extends ParserDecorator {
     /**
      * Returns whether the detected charset reads Shift_JIS kanji as letters. The detector answers Mac Roman, Mac
      * Cyrillic or CP866 for some names of a few kanji, and the text quality model prefers those letters. A Cyrillic
-     * answer is kept when its words are written as usual, because a word such as Мост is two kanji as well.
+     * answer is kept when its words are written as usual, CamelCase included, because a word such as Мост is two
+     * kanji as well.
      */
     private static boolean isMisreadKanji(final Charset detected, final byte[] sample, final Set<String> parts) {
         if (detected == null) {
@@ -192,7 +196,8 @@ class ZipEntryNameParser extends ParserDecorator {
         }
         final boolean doubtful = switch (detected.name()) {
         case "x-MacRoman" -> true;
-        case "x-MacCyrillic", "IBM866" -> UNNATURAL_WORD.matcher(new String(sample, detected)).find();
+        case "x-MacCyrillic", "IBM866" -> UNNATURAL_WORD.matcher(CAMEL_CASE_WORD.matcher(new String(sample, detected)).replaceAll(""))
+                .find();
         default -> false;
         };
         return doubtful && parts.stream().allMatch(part -> isKanjiName(toBytes(part)));

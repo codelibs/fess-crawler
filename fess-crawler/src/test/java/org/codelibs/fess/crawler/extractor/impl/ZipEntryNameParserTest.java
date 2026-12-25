@@ -100,6 +100,7 @@ public class ZipEntryNameParserTest extends PlainTestCase {
         // words as they are usually written
         assertNames(zip(Charset.forName("IBM866"), "тест.txt"), "a.zip", "тест.txt");
         assertNames(zip(Charset.forName("IBM866"), "фото.txt"), "a.zip", "фото.txt");
+        assertNames(zip(Charset.forName("IBM866"), "РечиПути.txt"), "a.zip", "РечиПути.txt");
         // one of the kanji is not in JIS X 0208
         assertNames(zip(Charset.forName("x-MacCyrillic"), "СанПиН.txt"), "a.zip", "СанПиН.txt");
         // a Latin letter is beside the kanji

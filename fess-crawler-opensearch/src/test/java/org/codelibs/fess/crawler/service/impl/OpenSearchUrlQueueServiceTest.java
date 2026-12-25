@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.codelibs.fess.crawler.client.FesenClient;
 import org.codelibs.fess.crawler.entity.OpenSearchUrlQueue;
+import org.codelibs.fess.crawler.exception.OpenSearchAccessException;
 import org.codelibs.fess.crawler.order.UrlQueueOrder;
 import org.codelibs.fess.crawler.order.impl.DepthFirstUrlQueueOrder;
 import org.codelibs.fess.crawler.order.impl.SequentialUrlQueueOrder;
@@ -34,6 +35,7 @@ import org.codelibs.opensearch.runner.OpenSearchRunner;
 import org.dbflute.utflute.lastadi.LastaDiTestCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+import org.codelibs.fesen.opensearch.common.settings.Settings;
 import org.codelibs.fesen.opensearch.index.query.QueryBuilders;
 import org.codelibs.fesen.opensearch.search.SearchHit;
 
@@ -193,6 +195,65 @@ public class OpenSearchUrlQueueServiceTest extends LastaDiTestCase {
                 .getHits()
                 .getTotalHits()
                 .value() > 0);
+    }
+
+    @Test
+    public void test_offerAll_refusedByEngine() {
+        urlQueueService.insert(newUrlQueue("http://www.example.com/"));
+        setQueueWriteBlock(true);
+        try {
+            urlQueueService.offerAll("offer_session", Collections.singletonList(newUrlQueue("http://www.example.com/child")));
+            fail();
+        } catch (final OpenSearchAccessException e) {
+            assertTrue(e.getMessage().contains("failure in bulk execution"));
+            // the ID of a queue entry holds its URL, which can have a password
+            assertFalse(e.getMessage().contains("offer_session."));
+        } finally {
+            setQueueWriteBlock(false);
+        }
+    }
+
+    @Test
+    public void test_offerAll_existingAndRejectedUrls() {
+        final String url = "http://www.example.com/child";
+        // the second entry of the same URL conflicts with the first one, and the long URL cannot be indexed
+        final List<OpenSearchUrlQueue> urlQueueList = new ArrayList<>();
+        urlQueueList.add(newUrlQueue(url));
+        urlQueueList.add(newUrlQueue(url));
+        urlQueueList.add(newUrlQueue("http://www.example.com/" + "a".repeat(33000)));
+
+        urlQueueService.offerAll("offer_session", new ArrayList<>(urlQueueList));
+
+        fesenClient.admin().indices().prepareRefresh(QUEUE_INDEX).execute().actionGet();
+        assertEquals(1L,
+                fesenClient.prepareSearch(QUEUE_INDEX)
+                        .setQuery(QueryBuilders.termQuery("sessionId", "offer_session"))
+                        .setSize(0)
+                        .setTrackTotalHits(true)
+                        .execute()
+                        .actionGet()
+                        .getHits()
+                        .getTotalHits()
+                        .value());
+    }
+
+    private OpenSearchUrlQueue newUrlQueue(final String url) {
+        final OpenSearchUrlQueue urlQueue = new OpenSearchUrlQueue();
+        urlQueue.setCreateTime(System.currentTimeMillis());
+        urlQueue.setDepth(1);
+        urlQueue.setMethod("GET");
+        urlQueue.setSessionId("offer_session");
+        urlQueue.setUrl(url);
+        return urlQueue;
+    }
+
+    private void setQueueWriteBlock(final boolean block) {
+        fesenClient.admin()
+                .indices()
+                .prepareUpdateSettings(QUEUE_INDEX)
+                .setSettings(Settings.builder().put("index.blocks.write", block))
+                .execute()
+                .actionGet();
     }
 
     @Test

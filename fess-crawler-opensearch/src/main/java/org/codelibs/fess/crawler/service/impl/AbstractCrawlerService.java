@@ -47,6 +47,7 @@ import org.codelibs.fess.crawler.entity.OpenSearchAccessResultData;
 import org.codelibs.fess.crawler.exception.CrawlingAccessException;
 import org.codelibs.fess.crawler.exception.OpenSearchAccessException;
 import org.codelibs.fess.crawler.util.OpenSearchResultList;
+import org.codelibs.fess.crawler.util.UserInfoUtil;
 import org.joda.time.DateTimeZone;
 import org.joda.time.format.DateTimeFormatter;
 import org.joda.time.format.ISODateTimeFormat;
@@ -100,6 +101,8 @@ public abstract class AbstractCrawlerService {
     }
 
     private static final Logger logger = LogManager.getLogger(AbstractCrawlerService.class);
+
+    private static final int LOG_URL_LENGTH = 200;
 
     private static final String ID_SEPARATOR = ".";
 
@@ -378,9 +381,12 @@ public abstract class AbstractCrawlerService {
             if (bufferedList.size() >= bulkBufferSize) {
                 final BulkResponse response = doInsertAll(bufferedList, opType);
                 if (response.hasFailures()) {
+                    if (ignoreAlreadyExists) {
+                        logRejectedDocuments(response, bufferedList);
+                    }
                     final String failureMessage = buildFailureMessage(response, ignoreAlreadyExists);
                     if (failureMessage.length() > 0) {
-                        failureBuf.append(response.buildFailureMessage()).append('\n');
+                        failureBuf.append(failureMessage).append('\n');
                     }
                 }
                 bufferedList.clear();
@@ -389,9 +395,12 @@ public abstract class AbstractCrawlerService {
         if (!bufferedList.isEmpty()) {
             final BulkResponse response = doInsertAll(bufferedList, opType);
             if (response.hasFailures()) {
+                if (ignoreAlreadyExists) {
+                    logRejectedDocuments(response, bufferedList);
+                }
                 final String failureMessage = buildFailureMessage(response, ignoreAlreadyExists);
                 if (failureMessage.length() > 0) {
-                    failureBuf.append(response.buildFailureMessage()).append('\n');
+                    failureBuf.append(failureMessage).append('\n');
                 }
             }
         }
@@ -401,10 +410,49 @@ public abstract class AbstractCrawlerService {
     }
 
     /**
+     * Returns the failure message of an item without its ID, which holds the URL in Base64, and without user
+     * information in URLs.
+     *
+     * @param response The failed item.
+     * @return The message to be reported.
+     */
+    private static String maskFailureMessage(final BulkItemResponse response) {
+        final String message = response.getFailureMessage();
+        final String id = response.getId();
+        return UserInfoUtil.removeUserInfoFromText(id == null || id.isEmpty() ? message : message.replace(id, "..."));
+    }
+
+    /**
+     * Logs the documents of a bulk request which were rejected as a bad request, such as a URL which is too long
+     * to be indexed. The ID and the failure message of an item hold the URL, so only the URL without its user
+     * information is logged.
+     *
+     * @param <T> The type of the documents.
+     * @param bulkResponse The response of the bulk request.
+     * @param list The documents of the request, in the order of its items.
+     */
+    private <T> void logRejectedDocuments(final BulkResponse bulkResponse, final List<T> list) {
+        final BulkItemResponse[] responses = bulkResponse.getItems();
+        for (int i = 0; i < responses.length; i++) {
+            final BulkItemResponse response = responses[i];
+            if (response.isFailed() && response.status() == RestStatus.BAD_REQUEST) {
+                final String url = UserInfoUtil.removeUserInfo(getUrl(list.get(i)));
+                logger.warn("Skipped a document rejected by {}: url={}", response.getIndex(),
+                        url.length() > LOG_URL_LENGTH ? url.substring(0, LOG_URL_LENGTH) + "..." : url);
+                if (logger.isDebugEnabled()) {
+                    logger.debug("Rejected by {}: {}", response.getIndex(),
+                            UserInfoUtil.removeUserInfoFromText(response.getFailureMessage()));
+                }
+            }
+        }
+    }
+
+    /**
      * Builds a failure message from a bulk response containing failed operations.
      *
      * @param bulkResponse The bulk response containing potential failures.
-     * @param ignoreAlreadyExists Whether to ignore already existing document failures.
+     * @param ignoreAlreadyExists Whether to ignore failures of documents which already exist. If true, documents
+     *            rejected as a bad request are left out as well. Any other failure is always reported.
      * @return The formatted failure message, or empty string if no failures to report.
      */
     protected String buildFailureMessage(final BulkResponse bulkResponse, final boolean ignoreAlreadyExists) {
@@ -414,16 +462,18 @@ public abstract class AbstractCrawlerService {
             final BulkItemResponse response = responses[i];
             if (response.isFailed()) {
                 if (ignoreAlreadyExists) {
-                    continue;
+                    final RestStatus status = response.status();
+                    // a bad request is the fault of the document, which logRejectedDocuments() reports
+                    if (status == RestStatus.CONFLICT || status == RestStatus.BAD_REQUEST) {
+                        continue;
+                    }
                 }
                 sb.append("\n[")
                         .append(i)
                         .append("]: index [")
                         .append(response.getIndex())
-                        .append("], id [")
-                        .append(response.getId())
                         .append("], message [")
-                        .append(response.getFailureMessage())
+                        .append(maskFailureMessage(response))
                         .append("]");
             }
         }

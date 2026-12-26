@@ -746,6 +746,10 @@ public class HtmlTransformerTest extends PlainTestCase {
         url = ".-*_:/+%=&?#[]@~!$'(),;";
         result = ".-*_:/+%=&?#[]@~!$'(),;";
         assertEquals(result, htmlTransformer.encodeUrl(url, "UTF-8"));
+
+        url = "http://example.com/a\uD83D\uDE00b.html";
+        result = "http://example.com/a%F0%9F%98%80b.html";
+        assertEquals(result, htmlTransformer.encodeUrl(url, "UTF-8"));
     }
 
     @Test

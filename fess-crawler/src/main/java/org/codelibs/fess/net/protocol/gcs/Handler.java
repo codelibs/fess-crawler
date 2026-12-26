@@ -148,12 +148,15 @@ public class Handler extends URLStreamHandler {
                 if (StringUtil.isNotBlank(endpoint)) {
                     // For fake-gcs-server or custom endpoint
                     builder.setHost(endpoint);
-                    builder.setCredentials(NoCredentials.getInstance());
-                } else if (StringUtil.isNotBlank(credentialsFile)) {
+                }
+
+                if (StringUtil.isNotBlank(credentialsFile)) {
                     // Use credentials file if specified
                     try (InputStream is = new FileInputStream(credentialsFile)) {
                         builder.setCredentials(ServiceAccountCredentials.fromStream(is));
                     }
+                } else if (StringUtil.isNotBlank(endpoint)) {
+                    builder.setCredentials(NoCredentials.getInstance());
                 }
                 // If no credentials file or endpoint, GoogleCredentials.getApplicationDefault() will be used
 

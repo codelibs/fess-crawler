@@ -127,7 +127,7 @@ Pattern-based client selection (from `crawler/client.xml`):
   accessKey/secretKey → falls back to the AWS **default credentials provider chain** (IAM role,
   instance profile, IRSA, env vars, shared profile)
 - **GcsClient**: Google Cloud SDK, `gcs://bucket/path`, init params: `projectId`, `credentialsFile`,
-  `endpoint`. No `credentialsFile` → Application Default Credentials
+  `endpoint`. No `credentialsFile` → Application Default Credentials, or none if `endpoint` is set
 - **S3Client**: AWS SDK v2, `s3://bucket/path`, init params: `endpoint`, `accessKey`, `secretKey`,
   `region`, `crossRegionAccessEnabled`. Blank `accessKey`/`secretKey` → default credential chain.
   Setting `endpoint` enables path-style access for S3-compatible servers (MinIO, LocalStack)

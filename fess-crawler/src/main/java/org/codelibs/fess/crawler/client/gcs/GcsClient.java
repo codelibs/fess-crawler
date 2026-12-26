@@ -68,8 +68,8 @@ import jakarta.annotation.Resource;
  * <p>This client requires the following initialization parameters:
  * <ul>
  *   <li>projectId - The Google Cloud project ID</li>
- *   <li>endpoint - Custom endpoint URL (optional, for testing with fake-gcs-server)</li>
- *   <li>credentialsFile - Path to service account JSON file (optional)</li>
+ *   <li>endpoint - Custom endpoint URL (optional, for GCS-compatible servers such as fake-gcs-server)</li>
+ *   <li>credentialsFile - Path to service account JSON file (optional; without it, a custom endpoint is accessed anonymously)</li>
  *   <li>connectTimeout - Connection timeout in milliseconds (default: 10000)</li>
  *   <li>writeTimeout - Write timeout in milliseconds (default: 10000)</li>
  *   <li>readTimeout - Read timeout in milliseconds (default: 10000)</li>
@@ -143,25 +143,25 @@ public class GcsClient extends AbstractCrawlerClient {
         if (StringUtil.isNotBlank(endpoint)) {
             // For fake-gcs-server or custom endpoint
             builder.setHost(endpoint);
-            builder.setCredentials(NoCredentials.getInstance());
             if (logger.isDebugEnabled()) {
                 logger.debug("Using custom GCS endpoint: {}", endpoint);
             }
-        } else {
-            // Production: use credentials file or default credentials
-            final String credentialsFile = getInitParameter("credentialsFile", null, String.class);
-            if (StringUtil.isNotBlank(credentialsFile)) {
-                try (InputStream is = new FileInputStream(credentialsFile)) {
-                    builder.setCredentials(ServiceAccountCredentials.fromStream(is));
-                    if (logger.isDebugEnabled()) {
-                        logger.debug("Using GCS credentials from file: {}", credentialsFile);
-                    }
-                } catch (final Exception e) {
-                    throw new CrawlingAccessException("Failed to load GCS credentials: credentialsFile=" + credentialsFile, e);
-                }
-            }
-            // If no credentials file, GoogleCredentials.getApplicationDefault() will be used automatically
         }
+
+        final String credentialsFile = getInitParameter("credentialsFile", null, String.class);
+        if (StringUtil.isNotBlank(credentialsFile)) {
+            try (InputStream is = new FileInputStream(credentialsFile)) {
+                builder.setCredentials(ServiceAccountCredentials.fromStream(is));
+                if (logger.isDebugEnabled()) {
+                    logger.debug("Using GCS credentials from file: {}", credentialsFile);
+                }
+            } catch (final Exception e) {
+                throw new CrawlingAccessException("Failed to load GCS credentials: credentialsFile=" + credentialsFile, e);
+            }
+        } else if (StringUtil.isNotBlank(endpoint)) {
+            builder.setCredentials(NoCredentials.getInstance());
+        }
+        // Otherwise, GoogleCredentials.getApplicationDefault() will be used automatically
 
         try {
             storage = builder.build().getService();

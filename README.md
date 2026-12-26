@@ -296,7 +296,7 @@ the **AWS default credentials provider chain**, so IAM roles, instance profiles,
 variables and shared profiles all work without hard-coded keys.
 
 `GcsClient` reads `projectId`, `credentialsFile` and `endpoint`; without `credentialsFile` it uses
-Application Default Credentials.
+Application Default Credentials, or no credentials if `endpoint` is set.
 
 ### Politeness and Intervals
 

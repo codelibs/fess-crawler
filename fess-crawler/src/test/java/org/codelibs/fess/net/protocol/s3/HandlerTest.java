@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.codelibs.fess.crawler.container.StandardCrawlerContainer;
 import org.dbflute.utflute.core.PlainTestCase;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -104,5 +105,31 @@ public class HandlerTest extends PlainTestCase {
         }
 
         assertEquals(1, created.get());
+    }
+
+    /**
+     * A failure without a response, such as a refused connection or an exhausted connection pool,
+     * is reported the way {@link URLConnection} declares it.
+     */
+    @Test
+    public void test_clientFailureIsIOException() throws Exception {
+        final int port = server.getAddress().getPort();
+        final String host = server.getAddress().getHostString();
+        server.stop(0);
+        final Handler handler = new Handler() {
+            @Override
+            protected S3Client createS3Client() throws IOException {
+                return S3Client.builder()
+                        .endpointOverride(URI.create("http://" + host + ":" + port))
+                        .region(Region.US_EAST_1)
+                        .forcePathStyle(true)
+                        .credentialsProvider(AnonymousCredentialsProvider.create())
+                        .build();
+            }
+        };
+
+        final URLConnection connection = handler.openConnection(new URL("s3://bucket/a.txt"));
+        assertEquals(-1L, connection.getContentLengthLong());
+        Assertions.assertThrows(IOException.class, () -> connection.getInputStream());
     }
 }

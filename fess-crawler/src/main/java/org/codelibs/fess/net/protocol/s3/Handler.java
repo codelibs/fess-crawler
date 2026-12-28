@@ -58,8 +58,16 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
  * <p>
  * The {@link S3URLConnection} class handles the actual connection and data retrieval from the S3 service.
  * </p>
+ *
+ * <p>
+ * A {@link URLConnection} cannot be closed, so the connections of a handler share one S3 client.
+ * The stream returned by a connection has to be closed to give its HTTP connection back to that client.
+ * </p>
  */
 public class Handler extends URLStreamHandler {
+
+    /** The S3 client shared by the connections of this handler, created on first use */
+    private S3Client sharedClient;
 
     /**
      * Constructs a new Handler.
@@ -78,6 +86,50 @@ public class Handler extends URLStreamHandler {
     @Override
     protected URLConnection openConnection(final URL u) throws IOException {
         return new S3URLConnection(u);
+    }
+
+    /**
+     * Returns the S3 client shared by the connections of this handler.
+     *
+     * @return The S3 client
+     * @throws IOException If the client cannot be created
+     */
+    private synchronized S3Client getSharedClient() throws IOException {
+        if (sharedClient == null) {
+            sharedClient = createS3Client();
+        }
+        return sharedClient;
+    }
+
+    /**
+     * Creates an S3 client configured from the environment variables.
+     *
+     * @return A new S3 client
+     * @throws IOException If the endpoint is not set or the client cannot be created
+     */
+    protected S3Client createS3Client() throws IOException {
+        final String endpoint = System.getenv().get("S3_ENDPOINT");
+        final String accessKey = System.getenv().get("S3_ACCESS_KEY");
+        final String secretKey = System.getenv().get("S3_SECRET_KEY");
+        final String region = System.getenv().getOrDefault("S3_REGION", "us-east-1");
+
+        // Validate endpoint before attempting connection
+        if (StringUtil.isBlank(endpoint)) {
+            throw new IOException("S3_ENDPOINT is blank.");
+        }
+
+        try {
+            final software.amazon.awssdk.services.s3.S3ClientBuilder builder =
+                    S3Client.builder().endpointOverride(URI.create(endpoint)).region(Region.of(region)).forcePathStyle(true);
+
+            if (StringUtil.isNotBlank(accessKey) && StringUtil.isNotBlank(secretKey)) {
+                builder.credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)));
+            }
+
+            return builder.build();
+        } catch (final Exception e) {
+            throw new IOException("Failed to create S3Client.", e);
+        }
     }
 
     /**
@@ -125,7 +177,7 @@ public class Handler extends URLStreamHandler {
 
         /**
          * Establishes a connection to the S3 service.
-         * This method creates an AWS S3 client using environment variables for configuration.
+         * This method obtains the AWS S3 client shared by the connections of the handler.
          * This method is synchronized to ensure thread-safe connection initialization.
          *
          * @throws IOException If the connection cannot be established
@@ -135,29 +187,8 @@ public class Handler extends URLStreamHandler {
             if (connected) {
                 return;
             }
-            final String endpoint = System.getenv().get("S3_ENDPOINT");
-            final String accessKey = System.getenv().get("S3_ACCESS_KEY");
-            final String secretKey = System.getenv().get("S3_SECRET_KEY");
-            final String region = System.getenv().getOrDefault("S3_REGION", "us-east-1");
-
-            // Validate endpoint before attempting connection
-            if (StringUtil.isBlank(endpoint)) {
-                throw new IOException("S3_ENDPOINT is blank.");
-            }
-
-            try {
-                final software.amazon.awssdk.services.s3.S3ClientBuilder builder =
-                        S3Client.builder().endpointOverride(URI.create(endpoint)).region(Region.of(region)).forcePathStyle(true);
-
-                if (StringUtil.isNotBlank(accessKey) && StringUtil.isNotBlank(secretKey)) {
-                    builder.credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)));
-                }
-
-                s3Client = builder.build();
-                connected = true;
-            } catch (final Exception e) {
-                throw new IOException("Failed to create S3Client.", e);
-            }
+            s3Client = getSharedClient();
+            connected = true;
         }
 
         /**

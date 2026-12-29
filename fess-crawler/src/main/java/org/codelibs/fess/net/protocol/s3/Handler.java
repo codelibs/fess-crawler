@@ -28,12 +28,12 @@ import org.codelibs.core.lang.StringUtil;
 
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
-import software.amazon.awssdk.services.s3.model.S3Exception;
 
 /**
  * Handler for the "s3" protocol, allowing access to objects stored in S3-compatible storage services.
@@ -219,7 +219,7 @@ public class Handler extends URLStreamHandler {
             try {
                 final GetObjectRequest request = GetObjectRequest.builder().bucket(bucketName).key(objectName).build();
                 return s3Client.getObject(request);
-            } catch (final S3Exception e) {
+            } catch (final SdkException e) {
                 throw new IOException("Failed to access " + url, e);
             }
         }
@@ -236,7 +236,7 @@ public class Handler extends URLStreamHandler {
                 final HeadObjectRequest request = HeadObjectRequest.builder().bucket(bucketName).key(objectName).build();
                 try {
                     headObject = s3Client.headObject(request);
-                } catch (final S3Exception e) {
+                } catch (final SdkException e) {
                     throw new IOException("Failed to get object head: " + url, e);
                 }
             }

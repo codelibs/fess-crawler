@@ -21,10 +21,11 @@
 			<plugin>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
-					<!-- OpenSearch tests must run sequentially -->
+					<!-- OpenSearch tests must run sequentially: they share one node and delete its indices.
+					     One JVM for all of them, so that the node is started once. -->
 					<parallel>none</parallel>
 					<forkCount>1</forkCount>
-					<reuseForks>false</reuseForks>
+					<reuseForks>true</reuseForks>
 					<argLine>
 						--add-opens java.base/java.net=ALL-UNNAMED
 						-Xmx2048m
@@ -126,16 +127,9 @@
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-			<!-- opensearch-runner embeds OpenSearch 3.10.1, which calls a method that jackson-dataformat-yaml 3.3 changed -->
-			<groupId>tools.jackson.dataformat</groupId>
-			<artifactId>jackson-dataformat-yaml</artifactId>
-			<version>3.2.4</version>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.codelibs.opensearch</groupId>
-			<artifactId>opensearch-runner</artifactId>
-			<version>${opensearch.runner.version}</version>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers</artifactId>
+			<version>2.0.5</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

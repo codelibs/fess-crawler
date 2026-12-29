@@ -552,8 +552,8 @@ mvn test -Dtest=CrawlerTest#test_execute_web
 
 Surefire runs test **classes in parallel**, so tests must not share mutable static state.
 `JodExtractorTest` is excluded from the default run (it needs a local LibreOffice/JODConverter).
-Container-backed tests (`S3ClientTest`, `GcsClientTest`, `SmbClientTest`)
-require a working Docker daemon.
+Container-backed tests (`S3ClientTest`, `GcsClientTest`, `SmbClientTest`, and the OpenSearch tests of
+`fess-crawler-opensearch`, which run sequentially against one node) require a working Docker daemon.
 
 JaCoCo produces a coverage report during `package`, but no minimum is enforced by the build.
 

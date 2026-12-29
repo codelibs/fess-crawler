@@ -248,7 +248,10 @@ while a `{@link Type}` still references it — fail CI while `mvn test` stays gr
   must not share mutable static state
 - `JodExtractorTest` is excluded from the default run (needs local LibreOffice)
 - Testcontainers tests need Docker: `S3ClientTest`, `StorageClientTest`, `GcsClientTest`,
-  `smb/SmbClientTest`, `smb1/SmbClientTest`
+  `smb/SmbClientTest`, `smb1/SmbClientTest`, and the OpenSearch tests of `fess-crawler-opensearch`
+- The OpenSearch tests share one container (`util/OpenSearchServer`) and run sequentially in one JVM.
+  Keep its image tag in step with `opensearch.version` of fess-parent, and do not add
+  `opensearch-runner` or `org.opensearch` artifacts
 - **Coverage**: JaCoCo reports during `package`, but **no threshold is enforced** — >80% is a goal,
   not a gate
 

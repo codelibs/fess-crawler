@@ -66,8 +66,11 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
  */
 public class Handler extends URLStreamHandler {
 
-    /** The S3 client shared by the connections of this handler, created on first use */
-    private S3Client sharedClient;
+    /**
+     * The S3 client shared by the connections of this handler, created on first use. Not typed as S3Client: listing
+     * the fields of this class, which Fess does at startup, would then need the SDK that it does not ship.
+     */
+    private Object sharedClient;
 
     /**
      * Constructs a new Handler.
@@ -98,7 +101,7 @@ public class Handler extends URLStreamHandler {
         if (sharedClient == null) {
             sharedClient = createS3Client();
         }
-        return sharedClient;
+        return (S3Client) sharedClient;
     }
 
     /**
@@ -108,27 +111,38 @@ public class Handler extends URLStreamHandler {
      * @throws IOException If the endpoint is not set or the client cannot be created
      */
     protected S3Client createS3Client() throws IOException {
-        final String endpoint = System.getenv().get("S3_ENDPOINT");
-        final String accessKey = System.getenv().get("S3_ACCESS_KEY");
-        final String secretKey = System.getenv().get("S3_SECRET_KEY");
-        final String region = System.getenv().getOrDefault("S3_REGION", "us-east-1");
+        return ClientFactory.create();
+    }
 
-        // Validate endpoint before attempting connection
-        if (StringUtil.isBlank(endpoint)) {
-            throw new IOException("S3_ENDPOINT is blank.");
-        }
+    /**
+     * Builds the client apart from {@link Handler}. Verifying this code loads SDK classes, and Fess, which does not
+     * ship the SDK, has to be able to link the handler class at startup.
+     */
+    private static final class ClientFactory {
+        private static S3Client create() throws IOException {
+            final String endpoint = System.getenv().get("S3_ENDPOINT");
+            final String accessKey = System.getenv().get("S3_ACCESS_KEY");
+            final String secretKey = System.getenv().get("S3_SECRET_KEY");
+            final String region = System.getenv().getOrDefault("S3_REGION", "us-east-1");
 
-        try {
-            final software.amazon.awssdk.services.s3.S3ClientBuilder builder =
-                    S3Client.builder().endpointOverride(URI.create(endpoint)).region(Region.of(region)).forcePathStyle(true);
-
-            if (StringUtil.isNotBlank(accessKey) && StringUtil.isNotBlank(secretKey)) {
-                builder.credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)));
+            // Validate endpoint before attempting connection
+            if (StringUtil.isBlank(endpoint)) {
+                throw new IOException("S3_ENDPOINT is blank.");
             }
 
-            return builder.build();
-        } catch (final Exception e) {
-            throw new IOException("Failed to create S3Client.", e);
+            try {
+                final software.amazon.awssdk.services.s3.S3ClientBuilder builder =
+                        S3Client.builder().endpointOverride(URI.create(endpoint)).region(Region.of(region)).forcePathStyle(true);
+
+                if (StringUtil.isNotBlank(accessKey) && StringUtil.isNotBlank(secretKey)) {
+                    builder.credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)));
+                }
+
+                return builder.build();
+            } catch (final Exception e) {
+                throw new IOException("Failed to create S3Client.", e);
+            }
+
         }
     }
 

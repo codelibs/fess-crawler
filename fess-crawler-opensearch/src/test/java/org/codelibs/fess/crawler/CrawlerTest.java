@@ -15,11 +15,7 @@
  */
 package org.codelibs.fess.crawler;
 
-import static org.codelibs.fess.crawler.util.OpenSearchRunnerUtil.findFreePort;
-import static org.codelibs.opensearch.runner.OpenSearchRunner.newConfigs;
-
 import java.io.File;
-import java.util.UUID;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -33,7 +29,7 @@ import org.codelibs.fess.crawler.service.UrlFilterService;
 import org.codelibs.fess.crawler.service.UrlQueueService;
 import org.codelibs.fess.crawler.transformer.impl.FileTransformer;
 import org.codelibs.fess.crawler.util.CrawlerWebServer;
-import org.codelibs.opensearch.runner.OpenSearchRunner;
+import org.codelibs.fess.crawler.util.OpenSearchServer;
 import org.dbflute.utflute.lastadi.LastaDiTestCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -60,7 +56,10 @@ public class CrawlerTest extends LastaDiTestCase {
     @Resource
     private FesenClient fesenClient;
 
-    private OpenSearchRunner runner;
+    // the other test classes run in the same JVM, so the logging set up here is undone
+    private final ConsoleHandler handler = new ConsoleHandler();
+
+    private Level rootLevel;
 
     @Override
     protected String prepareConfigFile() {
@@ -74,33 +73,15 @@ public class CrawlerTest extends LastaDiTestCase {
 
     @Override
     public void setUp(final TestInfo testInfo) throws Exception {
-        // create runner instance
-        runner = new OpenSearchRunner();
-        // create ES nodes
-        final String clusterName = UUID.randomUUID().toString();
-        final int httpPort = findFreePort();
-        // OpenSearchRunner binds the first node to (baseHttpPort + 1) and selects the port via an
-        // unreliable connect-based scan. Pin it to the reserved free port and disable the scan to
-        // avoid intermittent "Address already in use" failures.
-        runner.setMaxHttpPort(-1);
-        runner.onBuild((number, settingsBuilder) -> {
-            settingsBuilder.put("http.cors.enabled", true);
-            settingsBuilder.put("http.cors.allow-origin", "*");
-            settingsBuilder.put("discovery.type", "single-node");
-        }).build(newConfigs().clusterName(clusterName).numOfNode(1).baseHttpPort(httpPort - 1));
-
-        // wait for yellow status
-        runner.ensureYellow();
-
-        System.setProperty(FesenClient.HTTP_ADDRESS, "localhost:" + runner.node().settings().get("http.port", String.valueOf(httpPort)));
+        System.setProperty(FesenClient.HTTP_ADDRESS, OpenSearchServer.start());
 
         super.setUp(testInfo);
 
         // logging
         System.setProperty("java.util.logging.SimpleFormatter.format", "%1$tY-%1$tm-%1$td %1$tH:%1$tM:%1$tS %4$s %2$s %5$s%6$s%n");
         Logger rootLogger = Logger.getLogger("");
+        rootLevel = rootLogger.getLevel();
         rootLogger.setLevel(Level.ALL);
-        ConsoleHandler handler = new ConsoleHandler();
         handler.setFormatter(new SimpleFormatter());
         handler.setLevel(Level.ALL);
         rootLogger.addHandler(handler);
@@ -109,10 +90,9 @@ public class CrawlerTest extends LastaDiTestCase {
     @Override
     public void tearDown(final TestInfo testInfo) throws Exception {
         super.tearDown(testInfo);
-        // close runner
-        runner.close();
-        // delete all files
-        runner.clean();
+        Logger rootLogger = Logger.getLogger("");
+        rootLogger.removeHandler(handler);
+        rootLogger.setLevel(rootLevel);
     }
 
     @Test

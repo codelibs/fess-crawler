@@ -15,17 +15,13 @@
  */
 package org.codelibs.fess.crawler.service.impl;
 
-import static org.codelibs.fess.crawler.util.OpenSearchRunnerUtil.findFreePort;
-import static org.codelibs.opensearch.runner.OpenSearchRunner.newConfigs;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.codelibs.fess.crawler.client.FesenClient;
-import org.codelibs.opensearch.runner.OpenSearchRunner;
+import org.codelibs.fess.crawler.util.OpenSearchServer;
 import org.dbflute.utflute.lastadi.LastaDiTestCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -45,8 +41,6 @@ public class OpenSearchUrlFilterServiceTest extends LastaDiTestCase {
     @Resource
     private FesenClient fesenClient;
 
-    private OpenSearchRunner runner;
-
     @Override
     protected String prepareConfigFile() {
         return "app.xml";
@@ -59,35 +53,9 @@ public class OpenSearchUrlFilterServiceTest extends LastaDiTestCase {
 
     @Override
     public void setUp(final TestInfo testInfo) throws Exception {
-        // create runner instance
-        runner = new OpenSearchRunner();
-        // create ES nodes
-        final String clusterName = UUID.randomUUID().toString();
-        final int httpPort = findFreePort();
-        // OpenSearchRunner binds the first node to (baseHttpPort + 1) and selects the port via an
-        // unreliable connect-based scan. Pin it to the reserved free port and disable the scan to
-        // avoid intermittent "Address already in use" failures.
-        runner.setMaxHttpPort(-1);
-        runner.onBuild((number, settingsBuilder) -> {
-            settingsBuilder.put("http.cors.enabled", true);
-            settingsBuilder.put("discovery.type", "single-node");
-        }).build(newConfigs().clusterName(clusterName).numOfNode(1).baseHttpPort(httpPort - 1));
-
-        // wait for yellow status
-        runner.ensureYellow();
-
-        System.setProperty(FesenClient.HTTP_ADDRESS, "localhost:" + runner.node().settings().get("http.port", String.valueOf(httpPort)));
+        System.setProperty(FesenClient.HTTP_ADDRESS, OpenSearchServer.start());
 
         super.setUp(testInfo);
-    }
-
-    @Override
-    public void tearDown(final TestInfo testInfo) throws Exception {
-        super.tearDown(testInfo);
-        // close runner
-        runner.close();
-        // delete all files
-        runner.clean();
     }
 
     @Test

@@ -63,6 +63,11 @@ public class OpenSearchUrlQueueService extends AbstractCrawlerService implements
     private static final Logger logger = LogManager.getLogger(OpenSearchUrlQueueService.class);
 
     /**
+     * The number of consecutive failures after which {@link #destroy()} stops restoring the queue.
+     */
+    private static final int MAX_RESTORE_FAILURES = 3;
+
+    /**
      * Data service for checking access results.
      */
     @Resource
@@ -123,17 +128,29 @@ public class OpenSearchUrlQueueService extends AbstractCrawlerService implements
     }
 
     /**
-     * Destroys the service.
+     * Destroys the service. The URLs which are waiting to be crawled are put back into the queue.
      */
     @PreDestroy
     public void destroy() {
-        sessionCache.entrySet().stream().map(e -> e.getValue().waitingQueue).forEach(q -> q.forEach(urlQueue -> {
+        final List<OpenSearchUrlQueue> urlQueueList =
+                sessionCache.values().stream().flatMap(h -> h.waitingQueue.stream()).collect(Collectors.toList());
+        int failureCount = 0;
+        for (int i = 0; i < urlQueueList.size(); i++) {
+            final OpenSearchUrlQueue urlQueue = urlQueueList.get(i);
             try {
                 insert(urlQueue);
+                failureCount = 0;
             } catch (final Exception e) {
                 logger.warn("Failed to restore " + urlQueue, e);
+                // an insert is retried for about 30 seconds, so going on while the index is not writable
+                // would keep the process running for the length of the queue
+                if (++failureCount >= MAX_RESTORE_FAILURES) {
+                    logger.warn("Gave up restoring the URL queue after {} consecutive failures: skippedCount={}", failureCount,
+                            urlQueueList.size() - i - 1);
+                    return;
+                }
             }
-        }));
+        }
     }
 
     /**

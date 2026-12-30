@@ -46,6 +46,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -84,6 +85,7 @@ import org.apache.tika.parser.ocr.TesseractOCRConfig;
 import org.apache.tika.parser.pdf.PDFParserConfig;
 import org.apache.tika.parser.pkg.ZipParser;
 import org.apache.tika.sax.BodyContentHandler;
+import org.apache.tika.sax.ContentHandlerDecorator;
 import org.codelibs.core.beans.BeanDesc;
 import org.codelibs.core.beans.factory.BeanDescFactory;
 import org.codelibs.core.beans.util.BeanUtil;
@@ -98,6 +100,7 @@ import org.codelibs.fess.crawler.exception.CrawlerSystemException;
 import org.codelibs.fess.crawler.exception.ExtractException;
 import org.codelibs.fess.crawler.extractor.Extractor;
 import org.codelibs.fess.crawler.util.TextUtil;
+import org.xml.sax.ContentHandler;
 import org.xml.sax.SAXException;
 
 import jakarta.annotation.PostConstruct;
@@ -185,6 +188,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
      * which is not about the source.
      */
     private static final Set<String> TEMP_FILE_METADATA = Set.of("File Name", "File Size", "File Modified Date");
+
+    /** The namespace of the text elements of an OpenDocument file. */
+    private static final String ODF_TEXT_NAMESPACE = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 
     /** The Tesseract timeout property of Tika 3, in seconds. */
     private static final String LEGACY_TIMEOUT_SECONDS = "timeoutSeconds";
@@ -339,6 +345,9 @@ public class TikaExtractor extends PasswordBasedExtractor {
     private final Map<String, TesseractOCRConfig> tesseractOCRConfigMap = new ConcurrentHashMap<>();
 
     private final Map<String, PDFParserConfig> pdfParserConfigMap = new ConcurrentHashMap<>();
+
+    /** The parser config files that could not be loaded, so that each is reported once. */
+    private final Set<String> unloadableConfigs = ConcurrentHashMap.newKeySet();
 
     /** Rewrites the Tika 4 metadata keys back to the Tika 3 ones, which the Fess configuration and the data stores refer to. */
     private final LegacyKeyMigrationFilter legacyKeyMigrationFilter = new LegacyKeyMigrationFilter();
@@ -687,7 +696,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                 try {
                     content = getContent(noteZipBomb(writer -> {
                         try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
-                            parser.parse(in, new BodyContentHandler(writer), firstMetadata, parseContext);
+                            parser.parse(in, createContentHandler(writer), firstMetadata, parseContext);
                         }
                     }, zipBombStopped), normalizeText, resourceName);
                 } catch (final TikaException e) {
@@ -707,7 +716,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     parsedMetadata[0] = retryMetadata;
                     content = getContent(noteZipBomb(writer -> {
                         try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
-                            parser.parse(in, new BodyContentHandler(writer), retryMetadata, skipOcrParseContext);
+                            parser.parse(in, createContentHandler(writer), retryMetadata, skipOcrParseContext);
                         }
                     }, zipBombStopped), normalizeText, resourceName);
                 }
@@ -722,7 +731,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                         final Metadata metadata2 = createMetadata(null, contentType, contentEncoding, password);
                         content = getContent(writer -> {
                             try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
-                                parser.parse(in, new BodyContentHandler(writer), metadata2, retryParseContext);
+                                parser.parse(in, createContentHandler(writer), metadata2, retryParseContext);
                             }
                         }, normalizeText, resourceName);
                     }
@@ -733,7 +742,7 @@ public class TikaExtractor extends PasswordBasedExtractor {
                         final Metadata metadata3 = createMetadata(null, null, contentEncoding, password);
                         content = getContent(writer -> {
                             try (TikaInputStream in = openTikaInput(bytes, tempFile)) {
-                                parser.parse(in, new BodyContentHandler(writer), metadata3, retryParseContext);
+                                parser.parse(in, createContentHandler(writer), metadata3, retryParseContext);
                             }
                         }, normalizeText, resourceName);
                     }
@@ -942,6 +951,26 @@ public class TikaExtractor extends PasswordBasedExtractor {
                     zipBombStopped.set(true);
                 }
                 throw e;
+            }
+        };
+    }
+
+    /**
+     * Creates a handler that writes the text of the body of a document. The OpenDocument parser of Tika ends a heading
+     * with the namespace of OpenDocument instead of the one of XHTML, so no newline follows it and its text runs into the
+     * one of the next element when the XML has no whitespace between them.
+     *
+     * @param writer the destination of the text
+     * @return the content handler
+     */
+    protected ContentHandler createContentHandler(final Writer writer) {
+        return new ContentHandlerDecorator(new BodyContentHandler(writer)) {
+            @Override
+            public void endElement(final String uri, final String localName, final String name) throws SAXException {
+                super.endElement(uri, localName, name);
+                if (ODF_TEXT_NAMESPACE.equals(uri) && localName.length() == 2 && localName.charAt(0) == 'h') {
+                    ignorableWhitespace(new char[] { '\n' }, 0, 1);
+                }
             }
         };
     }
@@ -1177,30 +1206,23 @@ public class TikaExtractor extends PasswordBasedExtractor {
         parseContext.set(EncodingDetector.class, EncodingDetectorHolder.DETECTOR);
 
         final String tesseractConfigPath = params != null ? params.get(TIKA_TESSERACT_CONFIG) : null;
+        TesseractOCRConfig ocrConfig = null;
         if (StringUtil.isNotBlank(tesseractConfigPath)) {
-            TesseractOCRConfig tesseractOCRConfig = tesseractOCRConfigMap.get(tesseractConfigPath);
-            if (tesseractOCRConfig == null) {
-                tesseractOCRConfig = new TesseractOCRConfig();
-                copyConfig(tesseractConfigPath, tesseractOCRConfig);
-                tesseractOCRConfigMap.put(tesseractConfigPath, tesseractOCRConfig);
-            }
-            parseContext.set(TesseractOCRConfig.class, tesseractOCRConfig);
-        } else if (this.tesseractOCRConfig != null) {
-            parseContext.set(TesseractOCRConfig.class, this.tesseractOCRConfig);
+            ocrConfig = getParserConfig(tesseractConfigPath, tesseractOCRConfigMap, TesseractOCRConfig::new);
+        }
+        if (ocrConfig == null) {
+            ocrConfig = this.tesseractOCRConfig;
+        }
+        if (ocrConfig != null) {
+            parseContext.set(TesseractOCRConfig.class, ocrConfig);
         }
 
         final String pdfParserConfigPath = params != null ? params.get(TIKA_PDF_CONFIG) : null;
+        PDFParserConfig pdfConfig = null;
         if (StringUtil.isNotBlank(pdfParserConfigPath)) {
-            PDFParserConfig pdfParserConfig = pdfParserConfigMap.get(pdfParserConfigPath);
-            if (pdfParserConfig == null) {
-                pdfParserConfig = createPdfParserConfig();
-                copyConfig(pdfParserConfigPath, pdfParserConfig);
-                pdfParserConfigMap.put(pdfParserConfigPath, pdfParserConfig);
-            }
-            parseContext.set(PDFParserConfig.class, pdfParserConfig);
-        } else {
-            parseContext.set(PDFParserConfig.class, DEFAULT_PDF_PARSER_CONFIG);
+            pdfConfig = getParserConfig(pdfParserConfigPath, pdfParserConfigMap, TikaExtractor::createPdfParserConfig);
         }
+        parseContext.set(PDFParserConfig.class, pdfConfig != null ? pdfConfig : DEFAULT_PDF_PARSER_CONFIG);
 
         final OutputLimits outputLimits = new OutputLimits();
         outputLimits.setZipBombRatio(maxCompressionRatio);
@@ -1210,6 +1232,36 @@ public class TikaExtractor extends PasswordBasedExtractor {
         parseContext.set(PasswordProvider.class, metadata -> metadata.get(FILE_PASSWORD));
 
         return parseContext;
+    }
+
+    /**
+     * Returns the parser config of a properties file, which is loaded once. A file that cannot be loaded is reported and
+     * not used, because it would otherwise fail the extraction of every document, not only of the ones it is for.
+     *
+     * @param path A properties file path.
+     * @param configMap The configs that have been loaded.
+     * @param factory The factory of an empty config.
+     * @return the config, or null if the file cannot be loaded.
+     */
+    private <T> T getParserConfig(final String path, final Map<String, T> configMap, final Supplier<T> factory) {
+        T config = configMap.get(path);
+        if (config == null) {
+            config = factory.get();
+            final String key = config.getClass().getSimpleName() + ':' + path;
+            if (unloadableConfigs.contains(key)) {
+                return null;
+            }
+            try {
+                copyConfig(path, config);
+            } catch (final RuntimeException e) {
+                if (unloadableConfigs.add(key)) {
+                    logger.warn("Could not load the parser config, so the default one is used: path={}, reason={}", path, e.toString());
+                }
+                return null;
+            }
+            configMap.put(path, config);
+        }
+        return config;
     }
 
     /**

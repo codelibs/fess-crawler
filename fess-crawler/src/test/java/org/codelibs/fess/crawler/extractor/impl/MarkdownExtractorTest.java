@@ -20,6 +20,8 @@ import java.io.InputStream;
 import java.io.SequenceInputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -351,5 +353,29 @@ public class MarkdownExtractorTest extends PlainTestCase {
         final String[] maxLen = extractData.getValues("maxTextLength");
         assertNotNull(maxLen);
         assertEquals("10", maxLen[0]);
+    }
+
+    @Test
+    public void test_getText_shiftJisWithoutCharset() {
+        assertMarkdownDecoded(Charset.forName("windows-31j"), null);
+    }
+
+    @Test
+    public void test_getText_eucJpWithCharsetOfResponse() {
+        assertMarkdownDecoded(Charset.forName("EUC-JP"), "EUC-JP");
+    }
+
+    private void assertMarkdownDecoded(final Charset charset, final String contentEncoding) {
+        final String text = "---\r\ntitle: 日本語のタイトル\r\n---\r\n# 見出し\r\n日本語の文章です。全文検索エンジンは形態素解析で文書を高速に検索します。\r\n";
+        final Map<String, String> params = new HashMap<>();
+        if (contentEncoding != null) {
+            params.put(ExtractData.CONTENT_ENCODING, contentEncoding);
+        }
+
+        final ExtractData extractData = markdownExtractor.getText(new ByteArrayInputStream(text.getBytes(charset)), params);
+
+        assertEquals("日本語のタイトル", extractData.getValues("frontmatter.title")[0]);
+        assertEquals("見出し", extractData.getValues("headings")[0]);
+        assertTrue(extractData.getContent().contains("全文検索エンジンは形態素解析で文書を高速に検索します。"));
     }
 }

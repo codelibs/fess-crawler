@@ -194,7 +194,7 @@ Clients are selected by URL pattern (see `crawler/client.xml` in `fess-crawler-l
 | `file:.*` | `FileSystemClient` | local and mounted network paths |
 | `smb:.*` | `smb.SmbClient` | SMB2+ (JCIFS) |
 | `smb1:.*` | `smb1.SmbClient` | legacy SMB1 (JCIFS) |
-| `ftp:.*`, `ftps:.*` | `FtpClient` | shared component for both schemes |
+| `ftp:.*` | `FtpClient` | also used for FTPS, with `ftp:` URLs and the `isImplicit` init parameter (`true`: implicit, `false`: explicit, unset: plain FTP). There is no `ftps:` scheme |
 | `s3:.*` | `S3Client` | AWS SDK v2; S3-compatible servers via `endpoint`. Not in `client.xml` since 15.9: add it with `crawler.getClientFactory().addClient(...)` |
 | `gcs:.*` | `GcsClient` | Google Cloud Storage. Not in `client.xml` since 15.9: add it the same way |
 

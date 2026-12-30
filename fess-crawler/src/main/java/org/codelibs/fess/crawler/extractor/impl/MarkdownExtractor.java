@@ -15,10 +15,13 @@
  */
 package org.codelibs.fess.crawler.extractor.impl;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.io.SequenceInputStream;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -54,6 +57,7 @@ import org.commonmark.renderer.text.TextContentRenderer;
  *   <li>Code block content extraction</li>
  *   <li>Clean text conversion from Markdown</li>
  *   <li>Configurable encoding with BOM detection (UTF-8, UTF-16 LE/BE, UTF-32 LE/BE)</li>
+ *   <li>Charset detection for a file that is not valid in that encoding, as in {@link TextExtractor}</li>
  *   <li>Reader-based streaming with optional length cap to bound heap usage</li>
  * </ul>
  */
@@ -90,6 +94,9 @@ public class MarkdownExtractor extends AbstractExtractor {
     /** Text content renderer. */
     protected TextContentRenderer textRenderer;
 
+    /** Chooses the charset of a file without a BOM. */
+    private final TextExtractor charsetChooser = new TextExtractor();
+
     /**
      * Constructs a new MarkdownExtractor and initializes the parser.
      */
@@ -116,7 +123,9 @@ public class MarkdownExtractor extends AbstractExtractor {
      * Extracts text from the supplied Markdown input stream.
      *
      * <p>The stream is decoded using the configured {@link #encoding}, overridden
-     * when a BOM (UTF-8, UTF-16 LE/BE, UTF-32 LE/BE) is detected at the start.
+     * when a BOM (UTF-8, UTF-16 LE/BE, UTF-32 LE/BE) is detected at the start, or
+     * when the bytes are not valid in that encoding, in which case the charset is
+     * detected from them with the {@code Content-Encoding} parameter as a hint.
      * The raw character count is bounded by {@link #maxTextLength} before Markdown
      * parsing begins. When truncation occurs, a WARN-level log message is emitted
      * and the returned {@link ExtractData} carries {@code truncated=true} and
@@ -134,7 +143,7 @@ public class MarkdownExtractor extends AbstractExtractor {
         validateInputStream(in);
 
         try {
-            final TextReadResult readResult = readMarkdown(in);
+            final TextReadResult readResult = readMarkdown(in, params);
             final Node document = parser.parse(readResult.content);
 
             // Extract plain text
@@ -178,10 +187,11 @@ public class MarkdownExtractor extends AbstractExtractor {
      * front matter.
      *
      * @param in the input stream
+     * @param params the extraction parameters (may be {@code null})
      * @return a {@link TextReadResult} containing the decoded Markdown source and whether truncation occurred
      * @throws IOException if reading fails
      */
-    protected TextReadResult readMarkdown(final InputStream in) throws IOException {
+    protected TextReadResult readMarkdown(final InputStream in, final Map<String, String> params) throws IOException {
         try (BOMInputStream bomIn = BOMInputStream.builder()
                 .setInputStream(in)
                 .setInclude(false)
@@ -189,8 +199,16 @@ public class MarkdownExtractor extends AbstractExtractor {
                         ByteOrderMark.UTF_32BE)
                 .get()) {
             final String detected = bomIn.getBOMCharsetName();
-            final String charset = detected != null ? detected : getEncoding();
-            try (Reader reader = new InputStreamReader(bomIn, charset)) {
+            InputStream body = bomIn;
+            final Charset charset;
+            if (detected != null) {
+                charset = Charset.forName(detected);
+            } else {
+                final byte[] probe = bomIn.readNBytes(TextExtractor.PROBE_SIZE);
+                body = new SequenceInputStream(new ByteArrayInputStream(probe), bomIn);
+                charset = charsetChooser.chooseCharset(probe, Charset.forName(getEncoding()), params);
+            }
+            try (Reader reader = new InputStreamReader(body, charset)) {
                 return readWithLimit(reader, maxTextLength);
             }
         }

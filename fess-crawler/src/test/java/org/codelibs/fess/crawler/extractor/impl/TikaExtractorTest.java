@@ -48,6 +48,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.CRC32;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -2143,5 +2144,101 @@ public class TikaExtractorTest extends PlainTestCase {
         final Map<String, String> params = new HashMap<>();
         params.put(ExtractData.RESOURCE_NAME_KEY, "test.rtf");
         return tikaExtractor.getText(new ByteArrayInputStream(rtf.getBytes(StandardCharsets.US_ASCII)), params);
+    }
+
+    @Test
+    public void test_getText_missingTesseractConfig() {
+        final Map<String, String> params = new HashMap<>();
+        params.put(TikaExtractor.TIKA_TESSERACT_CONFIG, "extractor/no_such_tesseract.properties");
+        final InputStream in = new ByteArrayInputStream("plain text body".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("plain text body", tikaExtractor.getText(in, params).getContent());
+    }
+
+    @Test
+    public void test_getText_missingPdfConfig() {
+        final Map<String, String> params = new HashMap<>();
+        params.put(TikaExtractor.TIKA_PDF_CONFIG, "extractor/no_such_pdf.properties");
+        final InputStream in = new ByteArrayInputStream("plain text body".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("plain text body", tikaExtractor.getText(in, params).getContent());
+    }
+
+    @Test
+    public void test_getText_invalidTesseractConfigValue() {
+        final Map<String, String> params = new HashMap<>();
+        params.put(TikaExtractor.TIKA_TESSERACT_CONFIG, "extractor/tesseract_invalid.properties");
+        final InputStream in = new ByteArrayInputStream("plain text body".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("plain text body", tikaExtractor.getText(in, params).getContent());
+    }
+
+    @Test
+    public void test_createParseContext_unreadableConfigIsLoadedOnce() {
+        final List<String> loadedPaths = new ArrayList<>();
+        final TikaExtractor extractor = new TikaExtractor() {
+            @Override
+            protected void copyConfig(final String path, final Object config) {
+                loadedPaths.add(path);
+                super.copyConfig(path, config);
+            }
+        };
+        final Map<String, String> params = new HashMap<>();
+        params.put(TikaExtractor.TIKA_TESSERACT_CONFIG, "extractor/no_such_tesseract.properties");
+        params.put(TikaExtractor.TIKA_PDF_CONFIG, "extractor/no_such_pdf.properties");
+
+        extractor.createParseContext(tikaExtractor.parser, params);
+        extractor.createParseContext(tikaExtractor.parser, params);
+
+        Assertions.assertEquals(List.of("extractor/no_such_tesseract.properties", "extractor/no_such_pdf.properties"), loadedPaths);
+    }
+
+    @Test
+    public void test_createParseContext_unreadableConfigKeepsDefault() {
+        final TesseractOCRConfig defaultConfig = new TesseractOCRConfig();
+        tikaExtractor.setTesseractOCRConfig(defaultConfig);
+        final Map<String, String> params = new HashMap<>();
+        params.put(TikaExtractor.TIKA_TESSERACT_CONFIG, "extractor/no_such_tesseract.properties");
+        params.put(TikaExtractor.TIKA_PDF_CONFIG, "extractor/no_such_pdf.properties");
+
+        final ParseContext parseContext = tikaExtractor.createParseContext(tikaExtractor.parser, params);
+
+        Assertions.assertSame(defaultConfig, parseContext.get(TesseractOCRConfig.class));
+        Assertions.assertFalse(parseContext.get(PDFParserConfig.class).isExtractIncrementalUpdateInfo());
+    }
+
+    @Test
+    public void test_getText_odtHeadingWithoutWhitespace() throws IOException {
+        // content.xml is written on a single line, as many ODF producers do
+        final byte[] odt = createOdt("<text:h text:outline-level=\"1\">HeadingOne</text:h><text:p>ParagraphOne</text:p>"
+                + "<text:h text:outline-level=\"2\">HeadingTwo</text:h><text:p>ParagraphTwo</text:p>");
+
+        final String content = tikaExtractor.getText(new ByteArrayInputStream(odt), null).getContent();
+
+        Assertions.assertTrue(content.contains("HeadingOne ParagraphOne HeadingTwo ParagraphTwo"), content);
+    }
+
+    private static byte[] createOdt(final String body) throws IOException {
+        final byte[] mimeType = "application/vnd.oasis.opendocument.text".getBytes(StandardCharsets.US_ASCII);
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream out = new ZipOutputStream(bytes)) {
+            final ZipEntry mimeTypeEntry = new ZipEntry("mimetype");
+            mimeTypeEntry.setMethod(ZipEntry.STORED);
+            mimeTypeEntry.setSize(mimeType.length);
+            final CRC32 crc = new CRC32();
+            crc.update(mimeType);
+            mimeTypeEntry.setCrc(crc.getValue());
+            out.putNextEntry(mimeTypeEntry);
+            out.write(mimeType);
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry("content.xml"));
+            out.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content"
+                    + " xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\""
+                    + " xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1.2\">"
+                    + "<office:body><office:text>" + body + "</office:text></office:body></office:document-content>")
+                            .getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return bytes.toByteArray();
     }
 }

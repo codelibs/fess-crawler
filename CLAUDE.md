@@ -117,7 +117,7 @@ Pattern-based client selection (from `crawler/client.xml`):
 - `http:.*`, `https:.*` → `SwitchableHttpClient`
 - `file:.*` → `FileSystemClient`
 - `smb:.*` → `smb.SmbClient` (SMB2+), `smb1:.*` → `smb1.SmbClient` (SMB1)
-- `ftp:.*`, `ftps:.*` → `FtpClient` (one shared component)
+- `ftp:.*` → `FtpClient` (FTPS too: `ftp:` URLs with the `isImplicit` init parameter; there is no `ftps:` scheme)
 - `s3:.*` → `S3Client`, `gcs:.*` → `GcsClient`
 
 ### Cloud Storage Clients

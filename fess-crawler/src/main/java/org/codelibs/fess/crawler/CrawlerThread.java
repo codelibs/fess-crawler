@@ -228,6 +228,7 @@ public class CrawlerThread implements Runnable {
                 }
                 if (isValid(urlQueue)) {
                     ResponseData responseData = null;
+                    boolean crawlingStarted = false;
                     log(logHelper, LogType.START_CRAWLING, crawlerContext, urlQueue);
                     try {
                         final CrawlerClient client = getClient(urlQueue.getUrl());
@@ -237,6 +238,7 @@ public class CrawlerThread implements Runnable {
                         }
 
                         startCrawling();
+                        crawlingStarted = true;
 
                         // set urlQueue to thread
                         CrawlingParameterUtil.setUrlQueue(urlQueue);
@@ -345,7 +347,9 @@ public class CrawlerThread implements Runnable {
                             threadCheckCount = 0; // clear
                             // remove urlQueue from thread
                             CrawlingParameterUtil.setUrlQueue(null);
-                            finishCrawling();
+                            if (crawlingStarted) {
+                                finishCrawling();
+                            }
                         } finally {
                             log(logHelper, LogType.CLEANUP_CRAWLING, crawlerContext, urlQueue);
                         }

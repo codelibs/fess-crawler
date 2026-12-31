@@ -957,6 +957,23 @@ public class CrawlerThreadTest extends PlainTestCase {
     }
 
     /**
+     * A URL whose crawl never started, because there is no client for it or getting the client failed, leaves the
+     * active thread count as it is.
+     */
+    @Test
+    public void test_run_noClientKeepsActiveThreadCount() throws Exception {
+        prepareRun(newUrlQueue(), newUrlQueue());
+        when(clientFactory.getClient(anyString())).thenReturn(null).thenThrow(new CrawlingAccessException("no client"));
+
+        crawlerThread.run();
+
+        verify(clientFactory, times(2)).getClient(URL);
+        assertTrue(loggedTypes.contains(LogType.UNSUPPORTED_URL_AT_CRAWLING_STARTED));
+        assertEquals(1, accessExceptions().size());
+        assertEquals(0, crawlerContext.getActiveThreadCount());
+    }
+
+    /**
      * A Disallow rule of a parsed robots.txt is not a failure, whether the client reports it or the URL is dequeued after
      * the rules are known.
      */

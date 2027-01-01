@@ -51,6 +51,9 @@ public class CrawlerWebServer {
         this.docRoot = docRoot;
 
         server = new Server(port);
+        // Loopback only: a wildcard bind to port 0 can get a port that another local process already holds on
+        // 127.0.0.1, and that process then answers the requests to localhost instead of this server.
+        ((ServerConnector) server.getConnectors()[0]).setHost("127.0.0.1");
 
         final ResourceHandler resourceHandler = new ResourceHandler();
         resourceHandler.setWelcomeFiles("index.html");

@@ -20,6 +20,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 
 import org.codelibs.fess.crawler.entity.ResponseData;
@@ -40,7 +41,7 @@ public class SmbClientUserInfoTest extends PlainTestCase {
     @Test
     public void test_doGet_errorMessageHasNoUserInfo() throws Exception {
         final int port;
-        try (final ServerSocket socket = new ServerSocket(0)) {
+        try (final ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             port = socket.getLocalPort();
         }
         final StandardCrawlerContainer container = new StandardCrawlerContainer()//

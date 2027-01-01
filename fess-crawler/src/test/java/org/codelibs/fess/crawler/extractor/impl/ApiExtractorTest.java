@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -350,7 +351,7 @@ public class ApiExtractorTest extends PlainTestCase {
     @Test
     public void test_timeoutOnSlowResponse_throwsExtractException() throws Exception {
         // ServerSocket-based "black hole" server: accepts and then sleeps.
-        final ServerSocket serverSocket = new ServerSocket(0);
+        final ServerSocket serverSocket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         serverSocket.setSoTimeout(0);
         final int p = serverSocket.getLocalPort();
         final Thread acceptor = new Thread(() -> {

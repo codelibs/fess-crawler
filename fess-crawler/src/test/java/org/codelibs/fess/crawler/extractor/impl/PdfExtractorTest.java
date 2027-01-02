@@ -591,6 +591,95 @@ public class PdfExtractorTest extends PlainTestCase {
         assertEquals("3", extractData.getValues("maxTextLength")[0]);
     }
 
+    @Test
+    public void test_getText_fallback_blankPagesWithAttachment() throws Exception {
+        pdfExtractor.setFallbackExtractor((in, params) -> new ExtractData("ocr text and attached text"));
+        final ExtractData extractData =
+                pdfExtractor.getText(new java.io.ByteArrayInputStream(createBlankPdfWithAttachment("attached text")), null);
+        assertEquals("ocr text and attached text", extractData.getContent());
+    }
+
+    @Test
+    public void test_getText_fallback_blankPagesWithAttachment_blankResult() throws Exception {
+        pdfExtractor.setFallbackExtractor((in, params) -> new ExtractData(""));
+        final ExtractData extractData =
+                pdfExtractor.getText(new java.io.ByteArrayInputStream(createBlankPdfWithAttachment("attached text")), null);
+        assertEquals("attached text", extractData.getContent().trim());
+    }
+
+    @Test
+    public void test_getText_fallback_blankPagesWithAttachment_failure() throws Exception {
+        pdfExtractor.setMaxTextLength(3);
+        pdfExtractor.setFallbackExtractor((in, params) -> {
+            throw new ExtractException("OCR failed");
+        });
+        final ExtractData extractData =
+                pdfExtractor.getText(new java.io.ByteArrayInputStream(createBlankPdfWithAttachment("attached text")), null);
+        assertEquals("att", extractData.getContent());
+        assertEquals("true", extractData.getValues("truncated")[0]);
+    }
+
+    @Test
+    public void test_getText_fallback_blankPagesWithAttachment_tikaExtractor() throws Exception {
+        final TikaExtractor tikaExtractor = new TikaExtractor();
+        tikaExtractor.crawlerContainer = pdfExtractor.crawlerContainer;
+        pdfExtractor.setFallbackExtractor(tikaExtractor);
+        final ExtractData extractData =
+                pdfExtractor.getText(new java.io.ByteArrayInputStream(createBlankPdfWithAttachment("attached text")), null);
+        final String content = extractData.getContent();
+        assertTrue(content.contains("attached text"));
+        assertEquals(content.indexOf("attached text"), content.lastIndexOf("attached text"));
+    }
+
+    @Test
+    public void test_getText_fallback_blankPagesWithAnnotationAttachment() throws Exception {
+        pdfExtractor.setFallbackExtractor((in, params) -> new ExtractData("ocr text and attached text"));
+        final ExtractData extractData =
+                pdfExtractor.getText(new java.io.ByteArrayInputStream(createBlankPdfWithAnnotationAttachment("attached text")), null);
+        assertEquals("ocr text and attached text", extractData.getContent());
+    }
+
+    private static byte[] createBlankPdfWithAnnotationAttachment(final String text) throws IOException {
+        try (PDDocument document = new PDDocument(); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            final org.apache.pdfbox.pdmodel.PDPage page = new org.apache.pdfbox.pdmodel.PDPage();
+            document.addPage(page);
+            final org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFileAttachment annotation =
+                    new org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFileAttachment();
+            annotation.setFile(createFileSpecification(document, text));
+            page.getAnnotations().add(annotation);
+            document.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    private static org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecification createFileSpecification(
+            final PDDocument document, final String text) throws IOException {
+        final org.apache.pdfbox.pdmodel.common.filespecification.PDEmbeddedFile embeddedFile =
+                new org.apache.pdfbox.pdmodel.common.filespecification.PDEmbeddedFile(document,
+                        new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        final org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecification spec =
+                new org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecification();
+        spec.setFile("note.txt");
+        spec.setEmbeddedFile(embeddedFile);
+        return spec;
+    }
+
+    private static byte[] createBlankPdfWithAttachment(final String text) throws IOException {
+        try (PDDocument document = new PDDocument(); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            document.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+            final org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecification spec =
+                    createFileSpecification(document, text);
+            final org.apache.pdfbox.pdmodel.PDEmbeddedFilesNameTreeNode tree = new org.apache.pdfbox.pdmodel.PDEmbeddedFilesNameTreeNode();
+            tree.setNames(Map.of("note.txt", spec));
+            final org.apache.pdfbox.pdmodel.PDDocumentNameDictionary names =
+                    new org.apache.pdfbox.pdmodel.PDDocumentNameDictionary(document.getDocumentCatalog());
+            names.setEmbeddedFiles(tree);
+            document.getDocumentCatalog().setNames(names);
+            document.save(out);
+            return out.toByteArray();
+        }
+    }
+
     private static byte[] createBlankPdf() throws IOException {
         try (PDDocument document = new PDDocument(); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
             document.addPage(new org.apache.pdfbox.pdmodel.PDPage());

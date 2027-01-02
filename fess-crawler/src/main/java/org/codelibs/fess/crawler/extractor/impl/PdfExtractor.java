@@ -32,6 +32,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.logging.log4j.LogManager;
@@ -163,8 +164,9 @@ public class PdfExtractor extends PasswordBasedExtractor {
     protected long maxContentLength = 0;
 
     /**
-     * Extractor used when PDFBox extracts no text from a PDF, such as a scanned PDF.
-     * For example, a {@link TikaExtractor} with Tesseract OCR enabled. If null, no fallback is performed.
+     * Extractor used when PDFBox extracts no text from the pages of a PDF, such as a scanned PDF,
+     * even if its attached files have text. Its result, unless blank, replaces the extracted text,
+     * so it has to extract the attached files too. For example, a {@link TikaExtractor} with Tesseract OCR enabled. If null, no fallback is performed.
      */
     protected Extractor fallbackExtractor;
 
@@ -206,12 +208,15 @@ public class PdfExtractor extends PasswordBasedExtractor {
             try (PDDocument document = Loader.loadPDF(tempFile, password)) {
                 final BoundedTextWriter writer = new BoundedTextWriter(maxTextLength);
                 final PDFTextStripper stripper = createStripper();
+                final AtomicBoolean pageTextBlank = new AtomicBoolean();
 
                 final ExecutorService executor = Executors.newSingleThreadExecutor(DAEMON_THREAD_FACTORY);
                 try {
                     final Future<?> future = executor.submit(() -> {
                         try {
                             stripper.writeText(document, writer);
+                            // Checked before the attached files are appended: their text is not the text of the pages.
+                            pageTextBlank.set(fallbackExtractor != null && StringUtil.isBlank(writer.getContent()));
                             extractEmbeddedDocuments(document, writer);
                             extractAnnotations(document, writer);
                         } catch (final IOException e) {
@@ -252,11 +257,15 @@ public class PdfExtractor extends PasswordBasedExtractor {
 
                 String content = writer.getContent();
                 boolean truncated = writer.isTruncated();
-                if (fallbackExtractor != null && StringUtil.isBlank(content)) {
-                    final BoundedTextWriter fallbackWriter = new BoundedTextWriter(maxTextLength);
-                    fallbackWriter.write(extractTextByFallback(tempFile, params, content));
-                    content = fallbackWriter.getContent();
-                    truncated = fallbackWriter.isTruncated();
+                if (pageTextBlank.get()) {
+                    final String fallbackContent = extractTextByFallback(tempFile, params, content);
+                    // A blank or unchanged result keeps the text of the attached files.
+                    if (StringUtil.isNotBlank(fallbackContent) && !fallbackContent.equals(content)) {
+                        final BoundedTextWriter fallbackWriter = new BoundedTextWriter(maxTextLength);
+                        fallbackWriter.write(fallbackContent);
+                        content = fallbackWriter.getContent();
+                        truncated = fallbackWriter.isTruncated();
+                    }
                 }
                 final ExtractData extractData = new ExtractData(content);
                 if (truncated) {
@@ -302,7 +311,7 @@ public class PdfExtractor extends PasswordBasedExtractor {
      */
     protected String extractTextByFallback(final File file, final Map<String, String> params, final String content) {
         if (logger.isDebugEnabled()) {
-            logger.debug("No text is extracted by PDFBox. Retrying with {}.", fallbackExtractor.getClass().getSimpleName());
+            logger.debug("No text is extracted from the PDF pages. Retrying with {}.", fallbackExtractor.getClass().getSimpleName());
         }
         try (InputStream in = new FileInputStream(file)) {
             final ExtractData extractData = fallbackExtractor.getText(in, params);

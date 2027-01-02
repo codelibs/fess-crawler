@@ -119,7 +119,7 @@ public class Hc4HttpClientTest extends PlainTestCase {
     @Test
     public void test_doGet_errorMessageHasNoUserInfo() throws Exception {
         final int port;
-        try (final java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+        try (final java.net.ServerSocket socket = new java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
             port = socket.getLocalPort();
         }
         final String url = "http://crawluser:s3cr3tpw@127.0.0.1:" + port + "/";
